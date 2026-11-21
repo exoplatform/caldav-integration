@@ -141,11 +141,13 @@ public class HttpCalDavClient implements CalDavClient {
   /** Request header carrying the Basic credentials of the calendar account. */
   private static final String         AUTHORIZATION_HEADER      = "Authorization";
 
-  /** Deployment property naming the connect timeout, in seconds. */
+  /** Deployment property: whether any private address may be dialled (the declaration check's own setting). */
   private static final String         ALLOW_PRIVATE_PROPERTY    = "exo.agenda.caldav.server.allowPrivateAddresses";
 
+  /** Deployment property: the hosts exempted from the address check (the declaration check's own setting). */
   private static final String         ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
 
+  /** Deployment property naming the connect timeout, in seconds. */
   private static final String         CONNECT_TIMEOUT_PROPERTY  = "exo.agenda.caldav.client.connectTimeoutSeconds";
 
   /** Deployment property naming the per-request timeout, in seconds. */
@@ -277,27 +279,6 @@ public class HttpCalDavClient implements CalDavClient {
    * @param caldavServerUrlValidator the declaration check, whose address
    *          settings the transport applies to every connection
    */
-  /**
-   * The client an add-on that builds its own instance gets, with the address
-   * settings read from the properties the kernel exports
-   * ({@code exo.agenda.caldav.server.allowPrivateAddresses} and
-   * {@code allowedHosts}). Prefer
-   * {@link #HttpCalDavClient(CaldavServerService, CaldavCredentialsResolver, CaldavServerUrlValidator)},
-   * which shares the declaration check's own settings.
-   *
-   * @param caldavServerService the registry every endpoint is resolved from
-   * @param caldavCredentialsResolver the credentials seam
-   * @deprecated use the constructor taking the {@link CaldavServerUrlValidator}
-   */
-  @Deprecated(since = "7.3")
-  public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
-    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
-                                             Boolean.parseBoolean(System.getProperty(ALLOW_PRIVATE_PROPERTY, "false")),
-                                             Arrays.asList(StringUtils.split(System.getProperty(ALLOWED_HOSTS_PROPERTY, ""), ','))),
-         caldavServerService,
-         caldavCredentialsResolver);
-  }
-
   @Autowired
   public HttpCalDavClient(CaldavServerService caldavServerService,
                           CaldavCredentialsResolver caldavCredentialsResolver,
@@ -305,6 +286,25 @@ public class HttpCalDavClient implements CalDavClient {
     this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
                                              caldavServerUrlValidator.isAllowPrivateAddresses(),
                                              caldavServerUrlValidator.getAllowedHosts()),
+         caldavServerService,
+         caldavCredentialsResolver);
+  }
+
+  /**
+   * The client another add-on builds for itself: the declaration check is a
+   * Spring component the bridge does not export, so the two address settings
+   * ({@code exo.agenda.caldav.server.allowPrivateAddresses} and
+   * {@code allowedHosts}) are read from the system properties the kernel
+   * exports, the same values the check reads. Every connection is made by the
+   * {@link GuardedHttpClient}.
+   *
+   * @param caldavServerService the registry every endpoint is resolved from
+   * @param caldavCredentialsResolver the credentials seam
+   */
+  public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
+    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
+                                             Boolean.parseBoolean(System.getProperty(ALLOW_PRIVATE_PROPERTY, "false")),
+                                             Arrays.asList(StringUtils.split(System.getProperty(ALLOWED_HOSTS_PROPERTY, ""), ','))),
          caldavServerService,
          caldavCredentialsResolver);
   }

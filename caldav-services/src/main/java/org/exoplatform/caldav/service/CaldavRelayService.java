@@ -281,26 +281,6 @@ public class CaldavRelayService {
   private CaldavServerUrlValidator  caldavServerUrlValidator;
 
   /**
-   * The transport, built on first use from the address settings of the
-   * declaration check.
-   *
-   * @return the HTTP client every upstream request is sent on
-   * @throws IOException when the service is shut down, as an unreachable server fails
-   */
-  private synchronized HttpClient transport() throws IOException {
-    if (closed) {
-      throw new IOException("The relay is shut down");
-    }
-    if (httpClient == null) {
-      httpClient = GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
-                                                                                      DEFAULT_CONNECT_TIMEOUT)),
-                                                       caldavServerUrlValidator.isAllowPrivateAddresses(),
-                                                       caldavServerUrlValidator.getAllowedHosts());
-    }
-    return httpClient;
-  }
-
-  /**
    * Releases the connections and the threads of the transport.
    */
   @PreDestroy
@@ -757,6 +737,26 @@ public class CaldavRelayService {
       }
     }
     caldavConnectorService.deleteCaldavSetting(userIdentityId, username);
+  }
+
+  /**
+   * The transport, built on first use from the address settings of the
+   * declaration check.
+   *
+   * @return the HTTP client every upstream request is sent on
+   * @throws IOException when the service is shut down, as an unreachable server fails
+   */
+  private synchronized HttpClient transport() throws IOException {
+    if (closed) {
+      throw new IOException("The relay is shut down");
+    }
+    if (httpClient == null) {
+      httpClient = GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
+                                                                                      DEFAULT_CONNECT_TIMEOUT)),
+                                                       caldavServerUrlValidator.isAllowPrivateAddresses(),
+                                                       caldavServerUrlValidator.getAllowedHosts());
+    }
+    return httpClient;
   }
 
   /**

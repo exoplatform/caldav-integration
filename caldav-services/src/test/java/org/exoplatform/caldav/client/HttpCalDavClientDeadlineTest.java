@@ -89,7 +89,7 @@ class HttpCalDavClientDeadlineTest {
 
   /**
    * A loopback server with a handler that never answers (/silent/), one that
-   * sends its headers and a few bytes of a longer body and stops (/trickle/),
+   * sends its headers and then one byte of a longer body every 150 ms (/trickle/),
    * and a client registered against it.
    *
    * @throws Exception never
@@ -108,9 +108,12 @@ class HttpCalDavClientDeadlineTest {
       requests.incrementAndGet();
       exchange.sendResponseHeaders(200, 1000);
       try (OutputStream body = exchange.getResponseBody()) {
-        body.write("BEGIN:VCALENDAR".getBytes(StandardCharsets.UTF_8));
-        body.flush();
-        awaitRelease();
+        // one byte every 150 ms, faster than the request timeout can fire
+        for (int i = 0; i < 400 && release.getCount() > 0; i++) {
+          body.write('a');
+          body.flush();
+          pause(150);
+        }
       }
     });
     server.createContext("/dav/refuse-late/", exchange -> {
@@ -222,9 +225,10 @@ class HttpCalDavClientDeadlineTest {
   }
 
   /**
-   * A server that sends its headers and then a body that never ends is cut
-   * when the budget runs out: the request timeout no longer runs once the
-   * headers are in.
+   * A server that sends its headers and then a body that never ends, one byte
+   * at a time and faster than the request timeout, is cut when the budget runs
+   * out: each read is bounded by the request timeout, and only the budget
+   * bounds the whole body.
    */
   @Test
   void aBodyThatNeverEndsIsCutWithTheBudget() {

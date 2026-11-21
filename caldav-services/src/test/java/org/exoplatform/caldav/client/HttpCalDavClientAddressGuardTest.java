@@ -107,7 +107,6 @@ class HttpCalDavClientAddressGuardTest {
    * lifts the refusal.
    */
   @Test
-  @SuppressWarnings("deprecation")
   void aClientBuiltWithTheTwoArgumentConstructorIsGuarded() {
     CaldavServerService registry = mock(CaldavServerService.class);
     when(registry.resolveServer(1L))

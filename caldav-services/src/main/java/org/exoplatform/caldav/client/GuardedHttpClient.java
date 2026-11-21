@@ -18,32 +18,23 @@ package org.exoplatform.caldav.client;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.Authenticator;
 import java.net.CookieHandler;
 import java.net.IDN;
 import java.net.InetAddress;
 import java.net.ProxySelector;
-import java.net.URI;
-import java.net.UnknownHostException;
 import java.net.http.HttpClient;
-import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -60,7 +51,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
-import javax.net.ssl.SSLSession;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hc.client5.http.DnsResolver;
@@ -72,8 +62,6 @@ import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuil
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.core5.http.ClassicHttpResponse;
-import org.apache.hc.core5.http.Header;
-import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.io.ModalCloseable;
@@ -129,8 +117,6 @@ public class GuardedHttpClient extends HttpClient {
                                                                     }
                                                                   };
 
-  private static final int                 BUFFER_SIZE            = 8192;
-
   /** A request whose deadline is running. */
   private static final int                 PENDING                = 0;
 
@@ -152,62 +138,6 @@ public class GuardedHttpClient extends HttpClient {
   private final ExecutorService            pumps                  = Executors.newCachedThreadPool(PUMP_THREADS);
 
   private final ScheduledExecutorService   deadlines;
-
-  /**
-   * The client the platform builds, with the settings the declaration-time
-   * check reads.
-   *
-   * @param connectTimeout the longest wait to open a connection
-   * @param allowPrivateAddresses whether any private address may be dialled
-   * @param exemptHosts the hosts the guard does not judge, as configured
-   * @return the client
-   */
-  public static GuardedHttpClient fromConfiguration(Duration connectTimeout,
-                                                    boolean allowPrivateAddresses,
-                                                    Collection<String> exemptHosts) {
-    return fromConfiguration(connectTimeout, allowPrivateAddresses, exemptHosts, InetAddress::getAllByName);
-  }
-
-  /**
-   * The same, with the name lookup handed in for the tests.
-   *
-   * @param connectTimeout the longest wait to open a connection
-   * @param allowPrivateAddresses whether any private address may be dialled
-   * @param exemptHosts the hosts the guard does not judge, as configured
-   * @param hostResolver the lookup
-   * @return the client
-   */
-  static GuardedHttpClient fromConfiguration(Duration connectTimeout,
-                                             boolean allowPrivateAddresses,
-                                             Collection<String> exemptHosts,
-                                             HostResolver hostResolver) {
-    Set<String> exempt = new HashSet<>();
-    for (String host : exemptHosts) {
-      String normalized = normalizeHost(host);
-      if (!normalized.isEmpty()) {
-        exempt.add(normalized);
-      }
-    }
-    return new GuardedHttpClient(connectTimeout, allowPrivateAddresses, exempt, hostResolver);
-  }
-
-  /**
-   * A host the way names are compared here: trimmed, the brackets of an IPv6
-   * literal stripped, lower-cased, and an internationalised name in its ASCII
-   * form.
-   *
-   * @param host the host as configured or as the connection manager names it
-   * @return the host, empty for a blank one
-   */
-  public static String normalizeHost(String host) {
-    String bare = StringUtils.removeEnd(StringUtils.removeStart(StringUtils.trimToEmpty(host), "["), "]");
-    String lower = bare.toLowerCase(Locale.ENGLISH);
-    try {
-      return IDN.toASCII(lower).toLowerCase(Locale.ENGLISH);
-    } catch (IllegalArgumentException e) {
-      return lower;
-    }
-  }
 
   /**
    * The client with its name resolution handed in, so the guard can be
@@ -272,6 +202,62 @@ public class GuardedHttpClient extends HttpClient {
                              .build();
   }
 
+  /**
+   * The client the platform builds, with the settings the declaration-time
+   * check reads.
+   *
+   * @param connectTimeout the longest wait to open a connection
+   * @param allowPrivateAddresses whether any private address may be dialled
+   * @param exemptHosts the hosts the guard does not judge, as configured
+   * @return the client
+   */
+  public static GuardedHttpClient fromConfiguration(Duration connectTimeout,
+                                                    boolean allowPrivateAddresses,
+                                                    Collection<String> exemptHosts) {
+    return fromConfiguration(connectTimeout, allowPrivateAddresses, exemptHosts, InetAddress::getAllByName);
+  }
+
+  /**
+   * The same, with the name lookup handed in for the tests.
+   *
+   * @param connectTimeout the longest wait to open a connection
+   * @param allowPrivateAddresses whether any private address may be dialled
+   * @param exemptHosts the hosts the guard does not judge, as configured
+   * @param hostResolver the lookup
+   * @return the client
+   */
+  static GuardedHttpClient fromConfiguration(Duration connectTimeout,
+                                             boolean allowPrivateAddresses,
+                                             Collection<String> exemptHosts,
+                                             HostResolver hostResolver) {
+    Set<String> exempt = new HashSet<>();
+    for (String host : exemptHosts) {
+      String normalized = normalizeHost(host);
+      if (!normalized.isEmpty()) {
+        exempt.add(normalized);
+      }
+    }
+    return new GuardedHttpClient(connectTimeout, allowPrivateAddresses, exempt, hostResolver);
+  }
+
+  /**
+   * A host the way names are compared here: trimmed, the brackets of an IPv6
+   * literal stripped, lower-cased, and an internationalised name in its ASCII
+   * form.
+   *
+   * @param host the host as configured or as the connection manager names it
+   * @return the host, empty for a blank one
+   */
+  public static String normalizeHost(String host) {
+    String bare = StringUtils.removeEnd(StringUtils.removeStart(StringUtils.trimToEmpty(host), "["), "]");
+    String lower = bare.toLowerCase(Locale.ENGLISH);
+    try {
+      return IDN.toASCII(lower).toLowerCase(Locale.ENGLISH);
+    } catch (IllegalArgumentException e) {
+      return lower;
+    }
+  }
+
   private static ScheduledExecutorService newDeadlines() {
     ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
       Thread thread = new Thread(runnable, "caldav-deadline");
@@ -322,7 +308,12 @@ public class GuardedHttpClient extends HttpClient {
       Pump pump = new Pump(response, subscriber);
       subscriber.onSubscribe(pump);
       handedOver = true;
-      pumps.execute(pump);
+      try {
+        pumps.execute(pump);
+      } catch (RejectedExecutionException e) {
+        pump.cancel();
+        throw new IOException("The transport is closed", e);
+      }
       try {
         T result = subscriber.getBody().toCompletableFuture().get();
         return new Answer<>(request, view, result);
@@ -461,7 +452,7 @@ public class GuardedHttpClient extends HttpClient {
    * Aborts a connection: nothing more is read, and a read that waits on the
    * server ends.
    */
-  private static void abort(ClassicHttpResponse response) {
+  static void abort(ClassicHttpResponse response) {
     if (response instanceof ModalCloseable modal) {
       modal.close(CloseMode.IMMEDIATE);
     } else {
@@ -522,207 +513,6 @@ public class GuardedHttpClient extends HttpClient {
     } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
       throw new IOException("The request body could not be read", e);
     }
-  }
-
-  /**
-   * The resolver of the connection manager: the guard's answer for every host,
-   * the system lookup for the hosts an administrator exempted.
-   */
-  private static final class GuardedDnsResolver implements DnsResolver {
-
-    private final SafeAddressGuard guard;
-
-    private final Set<String>      exemptHosts;
-
-    private final HostResolver     lookup;
-
-    GuardedDnsResolver(SafeAddressGuard guard, Set<String> exemptHosts, HostResolver lookup) {
-      this.guard = guard;
-      this.exemptHosts = exemptHosts;
-      this.lookup = lookup;
-    }
-
-    @Override
-    public InetAddress[] resolve(String host) throws UnknownHostException {
-      String normalized = normalizeHost(host);
-      if (exemptHosts.contains(normalized)) {
-        return lookup.resolve(normalized);
-      }
-      return guard.resolveAllowed(normalized);
-    }
-
-    @Override
-    public String resolveCanonicalHostname(String host) throws UnknownHostException {
-      resolve(host);
-      return host;
-    }
-
-  }
-
-  /** What a body handler is told of an answer. */
-  private static final class ResponseView implements HttpResponse.ResponseInfo {
-
-    private final int         status;
-
-    private final HttpHeaders headers;
-
-    ResponseView(ClassicHttpResponse response) {
-      this.status = response.getCode();
-      Map<String, List<String>> map = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-      for (Header header : response.getHeaders()) {
-        map.computeIfAbsent(header.getName(), name -> new ArrayList<>()).add(header.getValue());
-      }
-      this.headers = HttpHeaders.of(map, (name, value) -> true);
-    }
-
-    @Override
-    public int statusCode() {
-      return status;
-    }
-
-    @Override
-    public HttpHeaders headers() {
-      return headers;
-    }
-
-    @Override
-    public Version version() {
-      return Version.HTTP_1_1;
-    }
-
-  }
-
-  /** An answer, as the JDK client would hand it back. */
-  private record Answer<T>(HttpRequest request, ResponseView view, T body) implements HttpResponse<T> {
-
-    @Override
-    public int statusCode() {
-      return view.statusCode();
-    }
-
-    @Override
-    public Optional<HttpResponse<T>> previousResponse() {
-      return Optional.empty();
-    }
-
-    @Override
-    public HttpHeaders headers() {
-      return view.headers();
-    }
-
-    @Override
-    public Optional<SSLSession> sslSession() {
-      return Optional.empty();
-    }
-
-    @Override
-    public URI uri() {
-      return request.uri();
-    }
-
-    @Override
-    public Version version() {
-      return Version.HTTP_1_1;
-    }
-
-  }
-
-  /**
-   * Feeds a body handler's subscriber from the answer's stream, one buffer for
-   * each unit of demand; cancelling it aborts the connection, which also frees
-   * a read that waits on the server.
-   */
-  private static final class Pump implements Flow.Subscription, Runnable {
-
-    private final ClassicHttpResponse                      response;
-
-    private final HttpResponse.BodySubscriber<?>           subscriber;
-
-    private final Object                                   lock      = new Object();
-
-    private long                                           demand;
-
-    private boolean                                        cancelled;
-
-    Pump(ClassicHttpResponse response, HttpResponse.BodySubscriber<?> subscriber) {
-      this.response = response;
-      this.subscriber = subscriber;
-    }
-
-    @Override
-    public void request(long n) {
-      if (n <= 0) {
-        cancel();
-        subscriber.onError(new IllegalArgumentException("non-positive request"));
-        return;
-      }
-      synchronized (lock) {
-        demand = demand + n < 0 ? Long.MAX_VALUE : demand + n;
-        lock.notifyAll();
-      }
-    }
-
-    @Override
-    public void cancel() {
-      synchronized (lock) {
-        cancelled = true;
-        lock.notifyAll();
-      }
-      abort(response);
-    }
-
-    @Override
-    public void run() {
-      try {
-        HttpEntity entity = response.getEntity();
-        if (entity != null) {
-          try (InputStream in = entity.getContent()) {
-            byte[] buffer = new byte[BUFFER_SIZE];
-            while (awaitDemand()) {
-              int read = in.read(buffer);
-              if (read < 0) {
-                break;
-              }
-              subscriber.onNext(List.of(ByteBuffer.wrap(Arrays.copyOf(buffer, read))));
-            }
-          }
-        }
-        if (!isCancelled()) {
-          response.close();
-          subscriber.onComplete();
-        }
-      } catch (IOException | InterruptedException e) {
-        if (!isCancelled()) {
-          abort(response);
-          subscriber.onError(e);
-        }
-        if (e instanceof InterruptedException) {
-          Thread.currentThread().interrupt();
-        }
-      }
-    }
-
-    private boolean awaitDemand() throws InterruptedException {
-      synchronized (lock) {
-        while (demand == 0 && !cancelled) {
-          lock.wait();
-        }
-        if (cancelled) {
-          return false;
-        }
-        if (demand != Long.MAX_VALUE) {
-          demand--;
-        }
-        return true;
-      }
-    }
-
-    private boolean isCancelled() {
-      synchronized (lock) {
-        return cancelled;
-      }
-    }
-
   }
 
 }

@@ -388,11 +388,11 @@ public class CaldavServerUrlValidator {
   }
 
   /**
-   * Splits a comma-separated configuration value into a set of lower-cased,
-   * trimmed entries, blanks dropped.
+   * The entries of a comma-separated list of hosts, each normalised as the
+   * connection check normalises a host.
    *
    * @param value the configured value, possibly null or blank
-   * @return the entries, never null
+   * @return the normalised entries, never null
    */
   private Set<String> normalizedSet(String value) {
     Set<String> entries = new LinkedHashSet<>();
@@ -405,6 +405,13 @@ public class CaldavServerUrlValidator {
     return entries;
   }
 
+  /**
+   * Splits a comma-separated configuration value into a set of lower-cased,
+   * trimmed entries, blanks dropped.
+   *
+   * @param value the configured value, possibly null or blank
+   * @return the entries, never null
+   */
   private Set<String> lowerCaseSet(String value) {
     Set<String> entries = new LinkedHashSet<>();
     if (StringUtils.isBlank(value)) {
