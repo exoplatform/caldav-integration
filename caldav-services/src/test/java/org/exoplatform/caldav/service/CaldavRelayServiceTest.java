@@ -1468,4 +1468,50 @@ public class CaldavRelayServiceTest {
       internal.stop(0);
     }
   }
+
+  /**
+   * After the service is shut down a relayed request is answered as an
+   * unreachable server is, and no new transport is built for it.
+   */
+  @Test
+  public void shouldAnswerBadGatewayAfterTheServiceIsShutDown() throws Exception {
+    givenConnectedUser(SERVER_ID);
+    com.sun.net.httpserver.HttpServer open = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+    java.util.concurrent.atomic.AtomicInteger reached = new java.util.concurrent.atomic.AtomicInteger();
+    open.createContext("/", exchange -> {
+      reached.incrementAndGet();
+      exchange.sendResponseHeaders(207, -1);
+      exchange.close();
+    });
+    open.start();
+    CaldavRelayService built = new CaldavRelayService();
+    try {
+      CaldavServer row = new CaldavServer(SERVER_ID, "agenda.caldavCalendar." + SERVER_ID, "Server " + SERVER_ID, null,
+                                          "http://127.0.0.1:" + open.getAddress().getPort() + "/dav/cal/{username}/", true,
+                                          null, null, null, null, true, null, null, null, null, null,
+                                          MirrorTargetKind.DEDICATED_CALENDAR, PROVIDER, null, null);
+      when(caldavServerService.getServerById(SERVER_ID)).thenReturn(row);
+      when(caldavServerService.resolveServer(SERVER_ID)).thenReturn(row);
+      for (String field : List.of("caldavServerService", "caldavConnectorStorage", "identityManager", "caldavCredentialsResolver",
+                                  "caldavConnectorService", "agendaUserSettingsService", "agendaRemoteEventService",
+                                  "caldavManagedModeService")) {
+        org.springframework.test.util.ReflectionTestUtils.setField(built, field,
+                                                                   org.springframework.test.util.ReflectionTestUtils.getField(caldavRelayService, field));
+      }
+      org.springframework.test.util.ReflectionTestUtils.setField(built, "caldavServerUrlValidator",
+                                                                 new CaldavServerUrlValidator("https", "80,443", "", true));
+
+      assertEquals(207, built.relay(relayRequest("PROPFIND", "/dav/cal/john/", Map.of())).getStatus());
+      assertEquals(1, reached.get());
+      built.close();
+      CaldavRelayedResponse response = built.relay(relayRequest("PROPFIND", "/dav/cal/john/", Map.of()));
+
+      assertEquals(502, response.getStatus());
+      assertEquals("caldav.error.connection", response.getHeaders().get(CaldavRelayService.RELAY_CODE_HEADER));
+      assertEquals(1, reached.get(), "nothing was sent after the shutdown");
+    } finally {
+      built.close();
+      open.stop(0);
+    }
+  }
 }

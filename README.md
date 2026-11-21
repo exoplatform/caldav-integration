@@ -66,8 +66,9 @@ authority it is fine, and that is where it belongs.
 early, readable refusal. The address of each connection to a declared server is
 judged again when it is dialled, with the same ranges and the same two
 settings (`allowPrivateAddresses`, `allowedHosts`), by the transport the add-on's
-sync, discovery and relay requests share. Channels that other add-ons contribute
-use their own transport.
+sync, discovery and relay requests share, and by any `HttpCalDavClient` an add-on
+builds for itself. An add-on's own HTTP client (a REST client of its own, for
+example) is not covered.
 
 Tuning properties (defaults in parentheses):
 

@@ -275,6 +275,8 @@ public class CaldavRelayService {
    */
   private HttpClient                httpClient;
 
+  private boolean                   closed;
+
   @Autowired
   private CaldavServerUrlValidator  caldavServerUrlValidator;
 
@@ -283,8 +285,12 @@ public class CaldavRelayService {
    * declaration check.
    *
    * @return the HTTP client every upstream request is sent on
+   * @throws IOException when the service is shut down, as an unreachable server fails
    */
-  private synchronized HttpClient transport() {
+  private synchronized HttpClient transport() throws IOException {
+    if (closed) {
+      throw new IOException("The relay is shut down");
+    }
     if (httpClient == null) {
       httpClient = GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
                                                                                       DEFAULT_CONNECT_TIMEOUT)),
@@ -299,6 +305,7 @@ public class CaldavRelayService {
    */
   @PreDestroy
   public synchronized void close() {
+    closed = true;
     if (httpClient != null) {
       httpClient.close();
       httpClient = null;

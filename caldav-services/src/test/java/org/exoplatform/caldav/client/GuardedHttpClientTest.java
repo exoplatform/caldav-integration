@@ -44,6 +44,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -355,6 +358,42 @@ class GuardedHttpClientTest {
       assertThrows(IOException.class, () -> client.send(dialled, BodyHandlers.discarding()), pair[0]);
       client.close();
     }
+  }
+
+  /**
+   * A send on a closed transport fails as an {@link IOException}, with or
+   * without a request timeout.
+   */
+  @Test
+  void aSendAfterCloseFailsAsAnIoFailure() {
+    client = guarded(true, Set.of(), name -> addresses(127, 0, 0, 1));
+    client.close();
+    HttpRequest timed = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    HttpRequest untimed = HttpRequest.newBuilder(URI.create("http://example.org:" + port() + "/dav/"))
+                                     .method("PROPFIND", BodyPublishers.ofString("<body/>"))
+                                     .build();
+    assertThrows(IOException.class, () -> client.send(timed, BodyHandlers.discarding()));
+    assertThrows(IOException.class, () -> client.send(untimed, BodyHandlers.discarding()));
+    assertEquals(0, requests.get());
+  }
+
+  /**
+   * A request whose deadline has already run out when its headers could come
+   * in is a timeout, and nothing is answered.
+   */
+  @Test
+  void aRequestWhoseDeadlineRanOutIsATimeout() {
+    ScheduledExecutorService immediate = new ScheduledThreadPoolExecutor(1) {
+      @Override
+      public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+        command.run();
+        return super.schedule(() -> { }, 0, TimeUnit.NANOSECONDS);
+      }
+    };
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), name -> addresses(127, 0, 0, 1), immediate);
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    assertThrows(HttpTimeoutException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertEquals(0, requests.get());
   }
 
   private GuardedHttpClient guarded(boolean allowPrivate, Set<String> exempt, HostResolver resolver) {

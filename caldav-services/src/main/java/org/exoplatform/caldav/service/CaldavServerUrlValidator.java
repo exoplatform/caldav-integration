@@ -60,8 +60,9 @@ import io.meeds.commons.http.SafeAddressGuard;
  * early, readable refusal. The address of each connection is judged again
  * when it is dialled, by the transport every connection to a declared server
  * rides ({@code GuardedHttpClient}), with the same ranges
- * ({@link SafeAddressGuard#isBlocked}) and the same two settings. Channels
- * that other add-ons contribute use their own transport.
+ * ({@link SafeAddressGuard#isBlocked}) and the same two settings, also for a
+ * client an add-on builds for itself. An add-on's own HTTP client is not
+ * covered.
  *
  * <p>
  * <b>The {@code {username}} placeholder.</b> A declared URL may carry one; it

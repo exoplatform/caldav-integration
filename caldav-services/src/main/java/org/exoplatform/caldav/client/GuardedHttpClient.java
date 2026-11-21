@@ -50,12 +50,12 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLContext;
@@ -103,7 +103,9 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
  * start of the send to the answer's headers: waiting for a pooled connection,
  * connecting and reading the headers all count, and the request is cancelled
- * when it runs out. The body is read afterwards, bounded by the caller.
+ * when it runs out. Once the headers are in, each read of the body waits at
+ * most the request timeout; only a {@code CalDavDeadline} bounds the whole
+ * body.
  * <p>
  * Redirects are never followed, nothing is cached, and nothing is retried: the
  * semantics of the client this one replaces. Only the calls the CalDAV
@@ -129,6 +131,15 @@ public class GuardedHttpClient extends HttpClient {
 
   private static final int                 BUFFER_SIZE            = 8192;
 
+  /** A request whose deadline is running. */
+  private static final int                 PENDING                = 0;
+
+  /** A request the deadline cancelled. */
+  private static final int                 EXPIRED                = 1;
+
+  /** A request whose headers came in before its deadline. */
+  private static final int                 DONE                   = 2;
+
   /** Connections to one server: the JDK client this one replaces had no cap, the relay serves one request per thread. */
   private static final int                 MAX_CONNECTIONS_PER_ROUTE = 100;
 
@@ -140,7 +151,7 @@ public class GuardedHttpClient extends HttpClient {
 
   private final ExecutorService            pumps                  = Executors.newCachedThreadPool(PUMP_THREADS);
 
-  private final ScheduledExecutorService   deadlines              = newDeadlines();
+  private final ScheduledExecutorService   deadlines;
 
   /**
    * The client the platform builds, with the settings the declaration-time
@@ -211,6 +222,25 @@ public class GuardedHttpClient extends HttpClient {
                     boolean allowPrivateAddresses,
                     Set<String> exemptHosts,
                     HostResolver hostResolver) {
+    this(connectTimeout, allowPrivateAddresses, exemptHosts, hostResolver, newDeadlines());
+  }
+
+  /**
+   * The same, with the scheduler of the request deadlines handed in for the
+   * tests.
+   *
+   * @param connectTimeout the longest wait to open a connection
+   * @param allowPrivateAddresses whether any private address may be dialled
+   * @param exemptHosts the normalized hosts the guard does not judge
+   * @param hostResolver the lookup the guard judges the answer of
+   * @param deadlines runs the deadlines of the requests
+   */
+  GuardedHttpClient(Duration connectTimeout,
+                    boolean allowPrivateAddresses,
+                    Set<String> exemptHosts,
+                    HostResolver hostResolver,
+                    ScheduledExecutorService deadlines) {
+    this.deadlines = deadlines;
     this.connectTimeout = connectTimeout;
     SafeAddressGuard guard = new SafeAddressGuard(SafeFetchPolicy.builder()
                                                                  .name("caldav")
@@ -317,31 +347,36 @@ public class GuardedHttpClient extends HttpClient {
    * Sends a request and answers once its headers are in, within one deadline
    * when the request has a timeout: the wait for a connection from the pool,
    * the connection and the headers all count, and the request is cancelled
-   * when it runs out.
+   * when it runs out. A send on a closed transport fails as an
+   * {@link IOException}.
    */
   private ClassicHttpResponse open(HttpUriRequestBase upstream, Duration timeout) throws IOException {
-    AtomicBoolean timedOut = new AtomicBoolean();
+    AtomicInteger state = new AtomicInteger(PENDING);
     ScheduledFuture<?> timer = null;
-    if (timeout != null) {
-      timer = deadlines.schedule(() -> {
-        timedOut.set(true);
-        upstream.cancel();
-      }, timeout.toNanos(), TimeUnit.NANOSECONDS);
-    }
     ClassicHttpResponse response;
     try {
+      if (timeout != null) {
+        timer = deadlines.schedule(() -> {
+          if (state.compareAndSet(PENDING, EXPIRED)) {
+            upstream.cancel();
+          }
+        }, timeout.toNanos(), TimeUnit.NANOSECONDS);
+      }
       response = client.executeOpen(null, upstream, null);
     } catch (IOException | RuntimeException e) {
-      if (timedOut.get()) {
+      if (!state.compareAndSet(PENDING, DONE)) {
         throw new HttpTimeoutException("The request timed out");
+      }
+      if (e instanceof RejectedExecutionException || e instanceof IllegalStateException) {
+        throw new IOException("The transport is closed", e);
       }
       throw e;
     } finally {
-      if (timer != null && timer.cancel(false)) {
-        timer = null;
+      if (timer != null) {
+        timer.cancel(false);
       }
     }
-    if (timer != null && timedOut.get()) {
+    if (!state.compareAndSet(PENDING, DONE)) {
       // the deadline ran out as the headers came in
       abort(response);
       throw new HttpTimeoutException("The request timed out");

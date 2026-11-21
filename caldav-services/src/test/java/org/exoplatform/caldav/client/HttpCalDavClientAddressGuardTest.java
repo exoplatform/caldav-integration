@@ -100,4 +100,47 @@ class HttpCalDavClientAddressGuardTest {
     assertEquals(0, reached.get(), "the internal host was not connected to");
   }
 
+  /**
+   * An add-on that builds its own client with the two-argument constructor is
+   * guarded too: an internal address is refused, and the deployment's
+   * {@code allowPrivateAddresses} property, read from the system properties,
+   * lifts the refusal.
+   */
+  @Test
+  @SuppressWarnings("deprecation")
+  void aClientBuiltWithTheTwoArgumentConstructorIsGuarded() {
+    CaldavServerService registry = mock(CaldavServerService.class);
+    when(registry.resolveServer(1L))
+        .thenReturn(new CaldavServer(1L, "agenda.caldavCalendar", "Internal", null,
+                                     "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/", true, null, null,
+                                     null, null, true, null, null, null, null, null, null, "personal", null, null));
+    ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
+    try {
+      doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    HttpCalDavClient legacy = new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    try {
+      assertThrows(CalDavUnreachableException.class, () -> legacy.fetchObject(legacy.endpoint(1L, "alice"), "/dav/a.ics"));
+      assertEquals(0, reached.get());
+    } finally {
+      legacy.close();
+    }
+    System.setProperty("exo.agenda.caldav.server.allowPrivateAddresses", "true");
+    HttpCalDavClient allowed = new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    try {
+      try {
+        allowed.fetchObject(allowed.endpoint(1L, "alice"), "/dav/a.ics");
+      } catch (CalDavException e) {
+        // whatever the loopback server answers, it was reached
+      }
+      assertEquals(1, reached.get());
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    } finally {
+      System.clearProperty("exo.agenda.caldav.server.allowPrivateAddresses");
+      allowed.close();
+    }
+  }
 }

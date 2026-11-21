@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -141,6 +142,10 @@ public class HttpCalDavClient implements CalDavClient {
   private static final String         AUTHORIZATION_HEADER      = "Authorization";
 
   /** Deployment property naming the connect timeout, in seconds. */
+  private static final String         ALLOW_PRIVATE_PROPERTY    = "exo.agenda.caldav.server.allowPrivateAddresses";
+
+  private static final String         ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
+
   private static final String         CONNECT_TIMEOUT_PROPERTY  = "exo.agenda.caldav.client.connectTimeoutSeconds";
 
   /** Deployment property naming the per-request timeout, in seconds. */
@@ -272,6 +277,27 @@ public class HttpCalDavClient implements CalDavClient {
    * @param caldavServerUrlValidator the declaration check, whose address
    *          settings the transport applies to every connection
    */
+  /**
+   * The client an add-on that builds its own instance gets, with the address
+   * settings read from the properties the kernel exports
+   * ({@code exo.agenda.caldav.server.allowPrivateAddresses} and
+   * {@code allowedHosts}). Prefer
+   * {@link #HttpCalDavClient(CaldavServerService, CaldavCredentialsResolver, CaldavServerUrlValidator)},
+   * which shares the declaration check's own settings.
+   *
+   * @param caldavServerService the registry every endpoint is resolved from
+   * @param caldavCredentialsResolver the credentials seam
+   * @deprecated use the constructor taking the {@link CaldavServerUrlValidator}
+   */
+  @Deprecated(since = "7.3")
+  public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
+    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
+                                             Boolean.parseBoolean(System.getProperty(ALLOW_PRIVATE_PROPERTY, "false")),
+                                             Arrays.asList(StringUtils.split(System.getProperty(ALLOWED_HOSTS_PROPERTY, ""), ','))),
+         caldavServerService,
+         caldavCredentialsResolver);
+  }
+
   @Autowired
   public HttpCalDavClient(CaldavServerService caldavServerService,
                           CaldavCredentialsResolver caldavCredentialsResolver,
