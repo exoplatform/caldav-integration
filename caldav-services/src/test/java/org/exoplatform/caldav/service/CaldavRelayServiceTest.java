@@ -1441,6 +1441,7 @@ public class CaldavRelayServiceTest {
       exchange.close();
     });
     internal.start();
+    CaldavRelayService built = new CaldavRelayService();
     try {
       CaldavServer row = new CaldavServer(SERVER_ID, "agenda.caldavCalendar." + SERVER_ID, "Server " + SERVER_ID, null,
                                           "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/cal/{username}/", true,
@@ -1448,7 +1449,8 @@ public class CaldavRelayServiceTest {
                                           MirrorTargetKind.DEDICATED_CALENDAR, PROVIDER, null, null);
       when(caldavServerService.getServerById(SERVER_ID)).thenReturn(row);
       when(caldavServerService.resolveServer(SERVER_ID)).thenReturn(row);
-      CaldavRelayService built = new CaldavRelayService();
+      org.springframework.test.util.ReflectionTestUtils.setField(built, "caldavServerUrlValidator",
+                                                                 new CaldavServerUrlValidator("https", "80,443", "", false));
       for (String field : List.of("caldavServerService", "caldavConnectorStorage", "identityManager", "caldavCredentialsResolver",
                                   "caldavConnectorService", "agendaUserSettingsService", "agendaRemoteEventService",
                                   "caldavManagedModeService")) {
@@ -1462,6 +1464,7 @@ public class CaldavRelayServiceTest {
       assertEquals("caldav.error.connection", response.getHeaders().get(CaldavRelayService.RELAY_CODE_HEADER));
       assertEquals(0, reached.get(), "the internal host was not connected to");
     } finally {
+      built.close();
       internal.stop(0);
     }
   }

@@ -62,11 +62,12 @@ allowed set; and a `{username}` placeholder sitting in the scheme or authority,
 where a substituted value could move the request to another host — after the
 authority it is fine, and that is where it belongs.
 
-**What this does not close.** The host check resolves the name and judges the
-answer *at declaration time*. A name that resolves inside the allowed set now
-can resolve to a blocked address a second later, and nothing here would know:
-that is DNS rebinding. Validating at declaration time reduces the surface; it
-does not close it.
+**Declaration and connection.** The check above gives the administrator an
+early, readable refusal. The address of each connection to a declared server is
+judged again when it is dialled, with the same ranges and the same two
+settings (`allowPrivateAddresses`, `allowedHosts`), by the transport the add-on's
+sync, discovery and relay requests share. Channels that other add-ons contribute
+use their own transport.
 
 Tuning properties (defaults in parentheses):
 

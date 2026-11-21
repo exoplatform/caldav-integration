@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.Authenticator;
 import java.net.CookieHandler;
+import java.net.IDN;
 import java.net.InetAddress;
 import java.net.ProxySelector;
 import java.net.URI;
@@ -29,11 +30,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -47,8 +50,12 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLContext;
@@ -62,6 +69,7 @@ import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.Header;
@@ -87,8 +95,15 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * other ranges the guard refuses) never yields a socket. The refusal reaches
  * the caller as an {@link IOException}, the failure of a server that cannot be
  * reached. The two exceptions an administrator controls are the ones the
- * declaration-time check has: {@code exo.agenda.caldav.server.allowPrivateAddresses}
- * and the host list {@code exo.agenda.caldav.server.allowedHosts}.
+ * declaration-time check has, handed in from the same settings
+ * ({@code exo.agenda.caldav.server.allowPrivateAddresses} and
+ * {@code exo.agenda.caldav.server.allowedHosts}, read by
+ * {@code CaldavServerUrlValidator}).
+ * <p>
+ * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
+ * start of the send to the answer's headers: waiting for a pooled connection,
+ * connecting and reading the headers all count, and the request is cancelled
+ * when it runs out. The body is read afterwards, bounded by the caller.
  * <p>
  * Redirects are never followed, nothing is cached, and nothing is retried: the
  * semantics of the client this one replaces. Only the calls the CalDAV
@@ -96,12 +111,6 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * any body handler; asynchronous sends run the synchronous one.
  */
 public class GuardedHttpClient extends HttpClient {
-
-  /** Deployment property: any private address may be dialled. */
-  public static final String               ALLOW_PRIVATE_PROPERTY = "exo.agenda.caldav.server.allowPrivateAddresses";
-
-  /** Deployment property: the hosts exempted from the address guard. */
-  public static final String               ALLOWED_HOSTS_PROPERTY = "exo.agenda.caldav.server.allowedHosts";
 
   private static final String              USER_AGENT             = "Java-http-client/" + System.getProperty("java.version");
 
@@ -120,24 +129,73 @@ public class GuardedHttpClient extends HttpClient {
 
   private static final int                 BUFFER_SIZE            = 8192;
 
+  /** Connections to one server: the JDK client this one replaces had no cap, the relay serves one request per thread. */
+  private static final int                 MAX_CONNECTIONS_PER_ROUTE = 100;
+
+  private static final int                 MAX_CONNECTIONS_TOTAL  = 200;
+
   private final Duration                   connectTimeout;
 
   private final CloseableHttpClient        client;
 
   private final ExecutorService            pumps                  = Executors.newCachedThreadPool(PUMP_THREADS);
 
+  private final ScheduledExecutorService   deadlines              = newDeadlines();
+
   /**
-   * The client the platform builds: the guard's policy comes from the same
-   * deployment properties the declaration-time check reads.
+   * The client the platform builds, with the settings the declaration-time
+   * check reads.
    *
    * @param connectTimeout the longest wait to open a connection
+   * @param allowPrivateAddresses whether any private address may be dialled
+   * @param exemptHosts the hosts the guard does not judge, as configured
    * @return the client
    */
-  public static GuardedHttpClient fromConfiguration(Duration connectTimeout) {
-    return new GuardedHttpClient(connectTimeout,
-                                 Boolean.parseBoolean(System.getProperty(ALLOW_PRIVATE_PROPERTY, "false")),
-                                 hostsOf(System.getProperty(ALLOWED_HOSTS_PROPERTY, "")),
-                                 InetAddress::getAllByName);
+  public static GuardedHttpClient fromConfiguration(Duration connectTimeout,
+                                                    boolean allowPrivateAddresses,
+                                                    Collection<String> exemptHosts) {
+    return fromConfiguration(connectTimeout, allowPrivateAddresses, exemptHosts, InetAddress::getAllByName);
+  }
+
+  /**
+   * The same, with the name lookup handed in for the tests.
+   *
+   * @param connectTimeout the longest wait to open a connection
+   * @param allowPrivateAddresses whether any private address may be dialled
+   * @param exemptHosts the hosts the guard does not judge, as configured
+   * @param hostResolver the lookup
+   * @return the client
+   */
+  static GuardedHttpClient fromConfiguration(Duration connectTimeout,
+                                             boolean allowPrivateAddresses,
+                                             Collection<String> exemptHosts,
+                                             HostResolver hostResolver) {
+    Set<String> exempt = new HashSet<>();
+    for (String host : exemptHosts) {
+      String normalized = normalizeHost(host);
+      if (!normalized.isEmpty()) {
+        exempt.add(normalized);
+      }
+    }
+    return new GuardedHttpClient(connectTimeout, allowPrivateAddresses, exempt, hostResolver);
+  }
+
+  /**
+   * A host the way names are compared here: trimmed, the brackets of an IPv6
+   * literal stripped, lower-cased, and an internationalised name in its ASCII
+   * form.
+   *
+   * @param host the host as configured or as the connection manager names it
+   * @return the host, empty for a blank one
+   */
+  public static String normalizeHost(String host) {
+    String bare = StringUtils.removeEnd(StringUtils.removeStart(StringUtils.trimToEmpty(host), "["), "]");
+    String lower = bare.toLowerCase(Locale.ENGLISH);
+    try {
+      return IDN.toASCII(lower).toLowerCase(Locale.ENGLISH);
+    } catch (IllegalArgumentException e) {
+      return lower;
+    }
   }
 
   /**
@@ -146,7 +204,7 @@ public class GuardedHttpClient extends HttpClient {
    *
    * @param connectTimeout the longest wait to open a connection
    * @param allowPrivateAddresses whether any private address may be dialled
-   * @param exemptHosts the lower-cased hosts the guard does not judge
+   * @param exemptHosts the normalized hosts the guard does not judge
    * @param hostResolver the lookup the guard judges the answer of
    */
   GuardedHttpClient(Duration connectTimeout,
@@ -163,6 +221,9 @@ public class GuardedHttpClient extends HttpClient {
     this.client = HttpClients.custom()
                              .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
                                                                                             .setDnsResolver(resolver)
+                                                                                            .setTlsSocketStrategy(new DefaultClientTlsStrategy(defaultSslContext()))
+                                                                                            .setMaxConnPerRoute(MAX_CONNECTIONS_PER_ROUTE)
+                                                                                            .setMaxConnTotal(MAX_CONNECTIONS_TOTAL)
                                                                                             .setDefaultConnectionConfig(ConnectionConfig.custom()
                                                                                                                                         .setConnectTimeout(Timeout.of(connectTimeout))
                                                                                                                                         .build())
@@ -181,6 +242,28 @@ public class GuardedHttpClient extends HttpClient {
                              .build();
   }
 
+  private static ScheduledExecutorService newDeadlines() {
+    ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+      Thread thread = new Thread(runnable, "caldav-deadline");
+      thread.setDaemon(true);
+      return thread;
+    });
+    executor.setRemoveOnCancelPolicy(true);
+    return executor;
+  }
+
+  /**
+   * The JVM's default TLS context, so that its trust store and, when set, its
+   * client key store apply as they do to the JDK client.
+   */
+  private static SSLContext defaultSslContext() {
+    try {
+      return SSLContext.getDefault();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   @Override
   public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) throws IOException,
                                                                                             InterruptedException {
@@ -194,12 +277,14 @@ public class GuardedHttpClient extends HttpClient {
     if (body != null) {
       upstream.setEntity(new ByteArrayEntity(body, null));
     }
+    Optional<Duration> timeout = request.timeout();
+    Duration poolWait = timeout.map(t -> t.compareTo(connectTimeout) < 0 ? t : connectTimeout).orElse(connectTimeout);
     RequestConfig.Builder config = RequestConfig.custom()
                                                 .setRedirectsEnabled(false)
-                                                .setConnectionRequestTimeout(Timeout.of(connectTimeout));
-    request.timeout().ifPresent(timeout -> config.setResponseTimeout(Timeout.of(timeout)));
+                                                .setConnectionRequestTimeout(Timeout.of(poolWait));
+    timeout.ifPresent(t -> config.setResponseTimeout(Timeout.of(t)));
     upstream.setConfig(config.build());
-    ClassicHttpResponse response = client.executeOpen(null, upstream, null);
+    ClassicHttpResponse response = open(upstream, timeout.orElse(null));
     boolean handedOver = false;
     try {
       ResponseView view = new ResponseView(response);
@@ -228,6 +313,42 @@ public class GuardedHttpClient extends HttpClient {
     }
   }
 
+  /**
+   * Sends a request and answers once its headers are in, within one deadline
+   * when the request has a timeout: the wait for a connection from the pool,
+   * the connection and the headers all count, and the request is cancelled
+   * when it runs out.
+   */
+  private ClassicHttpResponse open(HttpUriRequestBase upstream, Duration timeout) throws IOException {
+    AtomicBoolean timedOut = new AtomicBoolean();
+    ScheduledFuture<?> timer = null;
+    if (timeout != null) {
+      timer = deadlines.schedule(() -> {
+        timedOut.set(true);
+        upstream.cancel();
+      }, timeout.toNanos(), TimeUnit.NANOSECONDS);
+    }
+    ClassicHttpResponse response;
+    try {
+      response = client.executeOpen(null, upstream, null);
+    } catch (IOException | RuntimeException e) {
+      if (timedOut.get()) {
+        throw new HttpTimeoutException("The request timed out");
+      }
+      throw e;
+    } finally {
+      if (timer != null && timer.cancel(false)) {
+        timer = null;
+      }
+    }
+    if (timer != null && timedOut.get()) {
+      // the deadline ran out as the headers came in
+      abort(response);
+      throw new HttpTimeoutException("The request timed out");
+    }
+    return response;
+  }
+
   @Override
   public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
     return sendAsync(request, handler, null);
@@ -252,6 +373,7 @@ public class GuardedHttpClient extends HttpClient {
   @Override
   public void close() {
     pumps.shutdownNow();
+    deadlines.shutdownNow();
     client.close(CloseMode.GRACEFUL);
   }
 
@@ -277,11 +399,7 @@ public class GuardedHttpClient extends HttpClient {
 
   @Override
   public SSLContext sslContext() {
-    try {
-      return SSLContext.getDefault();
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return defaultSslContext();
   }
 
   @Override
@@ -318,16 +436,6 @@ public class GuardedHttpClient extends HttpClient {
         // the connection is dropped either way
       }
     }
-  }
-
-  private static Set<String> hostsOf(String hosts) {
-    Set<String> set = new HashSet<>();
-    for (String host : StringUtils.split(StringUtils.defaultString(hosts), ',')) {
-      if (StringUtils.isNotBlank(host)) {
-        set.add(host.trim().toLowerCase(Locale.ENGLISH));
-      }
-    }
-    return set;
   }
 
   /**
@@ -401,10 +509,11 @@ public class GuardedHttpClient extends HttpClient {
 
     @Override
     public InetAddress[] resolve(String host) throws UnknownHostException {
-      if (host != null && exemptHosts.contains(host.toLowerCase(Locale.ENGLISH))) {
-        return lookup.resolve(host);
+      String normalized = normalizeHost(host);
+      if (exemptHosts.contains(normalized)) {
+        return lookup.resolve(normalized);
       }
-      return guard.resolveAllowed(host);
+      return guard.resolveAllowed(normalized);
     }
 
     @Override

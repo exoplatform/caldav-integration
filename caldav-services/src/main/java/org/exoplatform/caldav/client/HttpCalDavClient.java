@@ -48,6 +48,8 @@ import javax.xml.parsers.ParserConfigurationException;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import jakarta.annotation.PreDestroy;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Element;
@@ -59,6 +61,7 @@ import org.exoplatform.caldav.model.CaldavServer;
 import org.exoplatform.caldav.model.CalendarSync;
 import org.exoplatform.caldav.model.CalendarSyncStatus;
 import org.exoplatform.caldav.model.SyncOrigin;
+import org.exoplatform.caldav.service.CaldavServerUrlValidator;
 import org.exoplatform.caldav.provider.CaldavCredentialsResolver;
 import org.exoplatform.services.connector.credentials.PersonalCredentialsProvider;
 import org.exoplatform.caldav.service.CaldavPushService;
@@ -266,12 +269,26 @@ public class HttpCalDavClient implements CalDavClient {
    * @param caldavServerService the registry every endpoint is resolved from
    * @param caldavCredentialsResolver the addon's seam onto the shared
    *          credentials contract — this client resolves, it never assembles
+   * @param caldavServerUrlValidator the declaration check, whose address
+   *          settings the transport applies to every connection
    */
   @Autowired
-  public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
-    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT))),
+  public HttpCalDavClient(CaldavServerService caldavServerService,
+                          CaldavCredentialsResolver caldavCredentialsResolver,
+                          CaldavServerUrlValidator caldavServerUrlValidator) {
+    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
+                                             caldavServerUrlValidator.isAllowPrivateAddresses(),
+                                             caldavServerUrlValidator.getAllowedHosts()),
          caldavServerService,
          caldavCredentialsResolver);
+  }
+
+  /**
+   * Releases the connections and the threads of the transport.
+   */
+  @PreDestroy
+  public void close() {
+    httpClient.close();
   }
 
   /**

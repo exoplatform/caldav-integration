@@ -39,6 +39,8 @@ import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import jakarta.annotation.PreDestroy;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -271,9 +273,37 @@ public class CaldavRelayService {
    * platform's credentialed requests to another host, so a 3xx passes back
    * to the browser (rewritten) instead of being chased.
    */
-  private HttpClient                httpClient                   =
-                                               GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
-                                                                                                                  DEFAULT_CONNECT_TIMEOUT)));
+  private HttpClient                httpClient;
+
+  @Autowired
+  private CaldavServerUrlValidator  caldavServerUrlValidator;
+
+  /**
+   * The transport, built on first use from the address settings of the
+   * declaration check.
+   *
+   * @return the HTTP client every upstream request is sent on
+   */
+  private synchronized HttpClient transport() {
+    if (httpClient == null) {
+      httpClient = GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
+                                                                                      DEFAULT_CONNECT_TIMEOUT)),
+                                                       caldavServerUrlValidator.isAllowPrivateAddresses(),
+                                                       caldavServerUrlValidator.getAllowedHosts());
+    }
+    return httpClient;
+  }
+
+  /**
+   * Releases the connections and the threads of the transport.
+   */
+  @PreDestroy
+  public synchronized void close() {
+    if (httpClient != null) {
+      httpClient.close();
+      httpClient = null;
+    }
+  }
 
   /**
    * The size cap applied to request and response bodies alike, so the REST
@@ -762,7 +792,7 @@ public class CaldavRelayService {
                                                                              DEFAULT_REQUEST_TIMEOUT)))
                                      .build();
     try {
-      HttpResponse<Void> response = httpClient.send(request, BodyHandlers.discarding());
+      HttpResponse<Void> response = transport().send(request, BodyHandlers.discarding());
       int status = response.statusCode();
       if (status == 401 || status == 403) {
         // The person retypes their password; nobody else has anything to do,
@@ -987,11 +1017,11 @@ public class CaldavRelayService {
                                         String username,
                                         java.util.function.Supplier<HttpRequest> retryOnFreshMaterial) {
     try {
-      HttpResponse<InputStream> response = httpClient.send(request, BodyHandlers.ofInputStream());
+      HttpResponse<InputStream> response = transport().send(request, BodyHandlers.ofInputStream());
       if (response.statusCode() == 401 && retryOnFreshMaterial != null) {
         response.body().close();
         LOG.debug("CalDAV server refused the provider's material for {}; retrying once with fresh material", request.uri());
-        response = httpClient.send(retryOnFreshMaterial.get(), BodyHandlers.ofInputStream());
+        response = transport().send(retryOnFreshMaterial.get(), BodyHandlers.ofInputStream());
       }
       byte[] body = readBounded(response.body());
       if (body == null) {

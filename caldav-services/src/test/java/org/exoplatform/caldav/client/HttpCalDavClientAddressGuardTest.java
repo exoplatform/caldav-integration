@@ -76,7 +76,7 @@ class HttpCalDavClientAddressGuardTest {
                                      null, null, true, null, null, null, null, null, null, "personal", null, null));
     ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
     doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
-    client = new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials));
+    client = new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials), new org.exoplatform.caldav.service.CaldavServerUrlValidator("https", "80,443", "", false));
     endpoint = client.endpoint(1L, "alice");
   }
 
@@ -86,6 +86,7 @@ class HttpCalDavClientAddressGuardTest {
   @AfterEach
   void tearDown() {
     internal.stop(0);
+    client.close();
   }
 
   /**

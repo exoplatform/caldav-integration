@@ -77,6 +77,10 @@ public class CaldavServerUrlValidatorTest {
     DNS.put("255.255.255.255", addresses("255.255.255.255"));
     DNS.put("203.0.113.10", addresses("203.0.113.10"));
     DNS.put("::1", addresses("::1"));
+    // the ranges beyond the common ones, which the connection guard refuses too
+    for (String literal : new String[] { "192.0.0.1", "198.18.0.1", "240.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::" }) {
+      DNS.put(literal, addresses(literal));
+    }
     DNS.put("2001:db8::1", addresses("2001:db8::1"));
     // ::ffff:127.0.0.1 kept as a REAL Inet6Address rather than the Inet4Address
     // the JDK silently folds it into, because that fold is what would otherwise
@@ -243,6 +247,31 @@ public class CaldavServerUrlValidatorTest {
     for (String host : hosts) {
       assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
     }
+  }
+
+  /**
+   * The declaration check refuses the same set the connection check does,
+   * including the ranges beyond the common ones: IETF protocol assignments,
+   * benchmarking, reserved, and NAT64 and 6to4 carrying a blocked IPv4.
+   */
+  @Test
+  public void shouldRefuseTheRangesTheConnectionGuardRefuses() {
+    String[] hosts = { "192.0.0.1", "198.18.0.1", "240.0.0.1", "[64:ff9b::7f00:1]", "[2002:7f00:1::]" };
+    for (String host : hosts) {
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
+    }
+  }
+
+  /**
+   * The exemption list is normalised as the connection check normalises it:
+   * brackets of an IPv6 literal stripped, case folded, an internationalised
+   * name in its ASCII form.
+   */
+  @Test
+  public void shouldNormaliseTheExemptedHosts() {
+    CaldavServerUrlValidator exempted = new CaldavServerUrlValidator("https", "80,443", " [FD00::10] , Example.ORG,b\u00fccher.example",
+                                                                     false, host -> new InetAddress[0]);
+    assertEquals(java.util.Set.of("fd00::10", "example.org", "xn--bcher-kva.example"), exempted.getAllowedHosts());
   }
 
   /**

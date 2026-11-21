@@ -73,7 +73,6 @@ import org.exoplatform.caldav.client.CalDavForbiddenException;
 import org.exoplatform.caldav.client.CalendarObject;
 import org.exoplatform.caldav.client.CalendarObjectWriter;
 import org.exoplatform.caldav.client.CalendarObjectWriters;
-import org.exoplatform.caldav.client.GuardedHttpClient;
 import org.exoplatform.caldav.client.HttpCalDavClient;
 import org.exoplatform.caldav.client.PutResult;
 import org.exoplatform.caldav.ics.IcsMerger;
@@ -1130,6 +1129,7 @@ public class CaldavInvitationLandingServiceTest {
    */
   @Test
   public void aLandingAgainstASilentServerFailsAtItsBudgetAndWritesNothing() throws Exception {
+    HttpCalDavClient closeLater = null;
     CountDownLatch release = new CountDownLatch(1);
     HttpServer silent = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     ExecutorService handlers = Executors.newCachedThreadPool();
@@ -1144,8 +1144,6 @@ public class CaldavInvitationLandingServiceTest {
     silent.setExecutor(handlers);
     silent.start();
     System.setProperty(CaldavInvitationLandingService.LANDING_BUDGET_PROPERTY, "1");
-    // the server is on the loopback: a deployment whose CalDAV server is internal says so
-    System.setProperty(GuardedHttpClient.ALLOW_PRIVATE_PROPERTY, "true");
     try {
       when(caldavServerService.resolveServer(SERVER)).thenReturn(new CaldavServer(SERVER, "agenda.caldavCalendar", "Silent", null,
                                                                                    "http://127.0.0.1:" + silent.getAddress().getPort() + "/dav/",
@@ -1153,7 +1151,12 @@ public class CaldavInvitationLandingServiceTest {
                                                                                    null, null, null, "personal", null, null));
       ConnectorCredentialsService credentials = Mockito.mock(ConnectorCredentialsService.class);
       Mockito.doReturn(new HttpConnectorCredentials("Basic am9objpzZWNyZXQ=", null)).when(credentials).produce(any());
-      ReflectionTestUtils.setField(service, "calDavClient", new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials)));
+      // the server is on the loopback: a deployment whose CalDAV server is internal says so
+      HttpCalDavClient loopbackClient = new HttpCalDavClient(caldavServerService,
+                                                             new CaldavCredentialsResolver(credentials),
+                                                             new CaldavServerUrlValidator("https", "80,443", "", true));
+      ReflectionTestUtils.setField(service, "calDavClient", loopbackClient);
+      closeLater = loopbackClient;
       when(caldavSyncStorage.getObjectByUid(PAIR, UID)).thenReturn(mapping(HREF));
 
       long started = System.nanoTime();
@@ -1167,7 +1170,9 @@ public class CaldavInvitationLandingServiceTest {
       verify(agendaEventAttendeeService, never()).sendEventResponse(anyLong(), anyLong(), any(), Mockito.anyBoolean());
     } finally {
       System.clearProperty(CaldavInvitationLandingService.LANDING_BUDGET_PROPERTY);
-      System.clearProperty(GuardedHttpClient.ALLOW_PRIVATE_PROPERTY);
+      if (closeLater != null) {
+        closeLater.close();
+      }
       release.countDown();
       silent.stop(0);
       handlers.shutdownNow();

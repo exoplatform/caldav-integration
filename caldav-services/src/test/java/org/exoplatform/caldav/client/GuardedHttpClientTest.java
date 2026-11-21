@@ -19,9 +19,14 @@ package org.exoplatform.caldav.client;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.http.HttpTimeoutException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -31,10 +36,18 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import org.exoplatform.caldav.service.CaldavRelayService;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,6 +68,8 @@ class GuardedHttpClientTest {
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 
   private HttpServer            server;
+
+  private ExecutorService       handlers;
 
   private AtomicInteger         requests;
 
@@ -88,6 +103,8 @@ class GuardedHttpClientTest {
       exchange.sendResponseHeaders(302, -1);
       exchange.close();
     });
+    handlers = Executors.newCachedThreadPool();
+    server.setExecutor(handlers);
     server.start();
   }
 
@@ -97,6 +114,7 @@ class GuardedHttpClientTest {
   @AfterEach
   void tearDown() {
     server.stop(0);
+    handlers.shutdownNow();
     if (client != null) {
       client.close();
     }
@@ -109,7 +127,7 @@ class GuardedHttpClientTest {
   @Test
   void aNameResolvingToLoopbackIsRefusedAtConnection() {
     client = guarded(false, Set.of(), name -> addresses(127, 0, 0, 1));
-    for (String method : List.of("PROPFIND", "REPORT", "PUT", "DELETE", "OPTIONS")) {
+    for (String method : CaldavRelayService.ALLOWED_METHODS) {
       HttpRequest request = request(method, "http://example.org:" + port() + "/dav/");
       IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.ofInputStream()), method);
       assertInstanceOf(RefusedAddressException.class, root(refused), method);
@@ -220,6 +238,123 @@ class GuardedHttpClientTest {
     HttpResponse<Void> response = client.send(request, BodyHandlers.discarding());
     assertEquals(302, response.statusCode());
     assertEquals(1, requests.get());
+  }
+
+  /**
+   * The ranges the guard refuses beyond loopback, link-local and RFC 1918 are
+   * refused at connection too.
+   */
+  @Test
+  void theRangesBeyondTheCommonOnesAreRefusedAtConnection() throws Exception {
+    List<String> literals = List.of("192.0.0.1", "198.18.0.1", "240.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::");
+    for (String literal : literals) {
+      InetAddress address = InetAddress.getByName(literal);
+      client = guarded(false, Set.of(), name -> new InetAddress[] { address });
+      HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+      assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()), literal);
+      client.close();
+    }
+    assertEquals(0, requests.get());
+  }
+
+  /**
+   * More concurrent requests to one server than the HTTP client's default
+   * per-server limit all go through at once: none waits for another to end.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void manyConcurrentRequestsToOneServerAllComplete() throws Exception {
+    int callers = 12;
+    CountDownLatch together = new CountDownLatch(callers);
+    AtomicInteger metTogether = new AtomicInteger();
+    server.createContext("/gather/", exchange -> {
+      together.countDown();
+      try {
+        if (together.await(4, TimeUnit.SECONDS)) {
+          metTogether.incrementAndGet();
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      exchange.sendResponseHeaders(207, -1);
+      exchange.close();
+    });
+    client = guarded(true, Set.of(), name -> addresses(127, 0, 0, 1));
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/gather/");
+    ExecutorService senders = Executors.newFixedThreadPool(callers);
+    try {
+      List<Future<Integer>> answers = new ArrayList<>();
+      for (int i = 0; i < callers; i++) {
+        answers.add(senders.submit(() -> client.send(request, BodyHandlers.discarding()).statusCode()));
+      }
+      for (Future<Integer> answer : answers) {
+        assertEquals(207, answer.get(20, TimeUnit.SECONDS));
+      }
+      assertEquals(callers, metTogether.get(), "every request was in flight together");
+    } finally {
+      senders.shutdownNow();
+    }
+  }
+
+  /**
+   * A request's timeout is one deadline over the wait for a connection, the
+   * connection and the headers: a server sending its header one byte at a time
+   * does not hold it past the timeout.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theRequestTimeoutIsOneDeadlineOverTheHeaders() throws Exception {
+    client = guarded(true, Set.of(), name -> addresses(127, 0, 0, 1));
+    try (ServerSocket slow = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+      Thread acceptor = new Thread(() -> {
+        try (Socket connection = slow.accept()) {
+          connection.getInputStream().read(new byte[4096]);
+          OutputStream out = connection.getOutputStream();
+          out.write("HTTP/1.1 200 OK\r\nX-Slow: ".getBytes(StandardCharsets.US_ASCII));
+          for (int i = 0; i < 60; i++) {
+            out.write('a');
+            out.flush();
+            Thread.sleep(150);
+          }
+        } catch (IOException | InterruptedException e) {
+          // the client gave up
+        }
+      });
+      acceptor.setDaemon(true);
+      acceptor.start();
+      HttpRequest request = HttpRequest.newBuilder(URI.create("http://example.org:" + slow.getLocalPort() + "/dav/"))
+                                       .method("PROPFIND", BodyPublishers.ofString("<body/>"))
+                                       .timeout(Duration.ofMillis(600))
+                                       .build();
+      long started = System.nanoTime();
+      assertThrows(HttpTimeoutException.class, () -> client.send(request, BodyHandlers.discarding()));
+      long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+      assertTrue(elapsed >= 500 && elapsed < 4000, "ended at the timeout: " + elapsed + " ms");
+    }
+  }
+
+  /**
+   * An exemption is matched the way the declaration check matches it: an
+   * IPv6 literal without its brackets, a name in any case, an
+   * internationalised name in its ASCII form.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void exemptedHostsAreMatchedAfterNormalisation() throws Exception {
+    HostResolver loopback = name -> addresses(127, 0, 0, 1);
+    for (String[] pair : new String[][] { { "[fd00::10]", "[fd00::10]" }, { "Example.ORG", "example.org" },
+        { "b\u00fccher.example", "xn--bcher-kva.example" }, { "xn--bcher-kva.example", "xn--bcher-kva.example" } }) {
+      client = GuardedHttpClient.fromConfiguration(CONNECT_TIMEOUT, false, List.of(pair[0]), loopback);
+      HttpRequest dialled = request("PROPFIND", "http://" + pair[1] + ":" + port() + "/dav/");
+      assertEquals(207, client.send(dialled, BodyHandlers.discarding()).statusCode(), pair[0]);
+      client.close();
+      client = GuardedHttpClient.fromConfiguration(CONNECT_TIMEOUT, false, List.of("other.example"), loopback);
+      assertThrows(IOException.class, () -> client.send(dialled, BodyHandlers.discarding()), pair[0]);
+      client.close();
+    }
   }
 
   private GuardedHttpClient guarded(boolean allowPrivate, Set<String> exempt, HostResolver resolver) {

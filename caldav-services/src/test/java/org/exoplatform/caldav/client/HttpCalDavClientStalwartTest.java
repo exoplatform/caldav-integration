@@ -136,7 +136,7 @@ public class HttpCalDavClientStalwartTest {
       // because produce() is checked, and a field initialiser cannot throw.
       throw new IllegalStateException(e);
     }
-    return new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    return new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials), new org.exoplatform.caldav.service.CaldavServerUrlValidator("https", "80,443", "", true));
   }
 
   /**
