@@ -1424,4 +1424,45 @@ public class CaldavRelayServiceTest {
     verify(agendaUserSettingsService, never()).removeUserConnector(anyString(), anyLong());
     verify(caldavConnectorService).createProviderBackedSetting(any(), eq(IDENTITY_ID));
   }
+
+  /**
+   * A relayed request is judged at connection by the transport the service is
+   * built with: a registered server whose address is internal is answered as
+   * an unreachable one, and nothing reaches the host behind it.
+   */
+  @Test
+  public void shouldAnswerBadGatewayWithoutConnectingToAnInternalAddress() throws Exception {
+    givenConnectedUser(SERVER_ID);
+    com.sun.net.httpserver.HttpServer internal = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+    java.util.concurrent.atomic.AtomicInteger reached = new java.util.concurrent.atomic.AtomicInteger();
+    internal.createContext("/", exchange -> {
+      reached.incrementAndGet();
+      exchange.sendResponseHeaders(207, -1);
+      exchange.close();
+    });
+    internal.start();
+    try {
+      CaldavServer row = new CaldavServer(SERVER_ID, "agenda.caldavCalendar." + SERVER_ID, "Server " + SERVER_ID, null,
+                                          "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/cal/{username}/", true,
+                                          null, null, null, null, true, null, null, null, null, null,
+                                          MirrorTargetKind.DEDICATED_CALENDAR, PROVIDER, null, null);
+      when(caldavServerService.getServerById(SERVER_ID)).thenReturn(row);
+      when(caldavServerService.resolveServer(SERVER_ID)).thenReturn(row);
+      CaldavRelayService built = new CaldavRelayService();
+      for (String field : List.of("caldavServerService", "caldavConnectorStorage", "identityManager", "caldavCredentialsResolver",
+                                  "caldavConnectorService", "agendaUserSettingsService", "agendaRemoteEventService",
+                                  "caldavManagedModeService")) {
+        org.springframework.test.util.ReflectionTestUtils.setField(built, field,
+                                                                   org.springframework.test.util.ReflectionTestUtils.getField(caldavRelayService, field));
+      }
+
+      CaldavRelayedResponse response = built.relay(relayRequest("PROPFIND", "/dav/cal/john/", Map.of()));
+
+      assertEquals(502, response.getStatus());
+      assertEquals("caldav.error.connection", response.getHeaders().get(CaldavRelayService.RELAY_CODE_HEADER));
+      assertEquals(0, reached.get(), "the internal host was not connected to");
+    } finally {
+      internal.stop(0);
+    }
+  }
 }

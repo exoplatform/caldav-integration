@@ -47,6 +47,7 @@ import org.exoplatform.agenda.service.AgendaRemoteEventService;
 import org.exoplatform.agenda.service.AgendaUserSettingsService;
 import org.exoplatform.caldav.client.CalDavException;
 import org.exoplatform.caldav.client.CalDavProviderMissingException;
+import org.exoplatform.caldav.client.GuardedHttpClient;
 import org.exoplatform.caldav.model.CaldavManagedRefusal;
 import org.exoplatform.caldav.model.CaldavProbeResult;
 import org.exoplatform.caldav.model.CaldavRelayRequest;
@@ -263,18 +264,16 @@ public class CaldavRelayService {
   private CaldavManagedModeService  caldavManagedModeService;
 
   /**
-   * The JDK's own HTTP client, TLS trust from the platform truststore —
-   * exactly the transport email-connector's CardDAV client rides. Redirects
+   * The guarded HTTP client, TLS trust from the platform truststore: the
+   * address of every connection is judged when it is dialled, and an internal
+   * one is refused like an unreachable server. Redirects
    * are NEVER followed: a registered server must not be able to bounce the
    * platform's credentialed requests to another host, so a 3xx passes back
    * to the browser (rewritten) instead of being chased.
    */
   private HttpClient                httpClient                   =
-                                               HttpClient.newBuilder()
-                                                         .connectTimeout(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
-                                                                                                        DEFAULT_CONNECT_TIMEOUT)))
-                                                         .followRedirects(HttpClient.Redirect.NEVER)
-                                                         .build();
+                                               GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
+                                                                                                                  DEFAULT_CONNECT_TIMEOUT)));
 
   /**
    * The size cap applied to request and response bodies alike, so the REST

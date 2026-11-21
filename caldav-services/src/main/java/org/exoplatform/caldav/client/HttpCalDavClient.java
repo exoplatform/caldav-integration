@@ -260,6 +260,8 @@ public class HttpCalDavClient implements CalDavClient {
    * The client Spring builds. Redirects are NEVER followed: the target host
    * comes from the registry, and a compromised or misconfigured registered
    * server must not be able to bounce credentialed requests anywhere else.
+   * Every connection is made by the {@link GuardedHttpClient}, which judges the
+   * address it dials and refuses an internal one.
    *
    * @param caldavServerService the registry every endpoint is resolved from
    * @param caldavCredentialsResolver the addon's seam onto the shared
@@ -267,10 +269,7 @@ public class HttpCalDavClient implements CalDavClient {
    */
   @Autowired
   public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
-    this(HttpClient.newBuilder()
-                   .connectTimeout(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)))
-                   .followRedirects(HttpClient.Redirect.NEVER)
-                   .build(),
+    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT))),
          caldavServerService,
          caldavCredentialsResolver);
   }
