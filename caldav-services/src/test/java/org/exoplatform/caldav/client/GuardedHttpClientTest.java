@@ -29,6 +29,9 @@ import java.net.Socket;
 import java.net.http.HttpTimeoutException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
@@ -396,8 +399,99 @@ class GuardedHttpClientTest {
     assertEquals(0, requests.get());
   }
 
+  /**
+   * Through the proxy the JVM names for a request, the proxy is dialled even at
+   * an internal address, since an administrator configured it, and the
+   * request reaches the server through it once the server's name is judged.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aProxyIsDialledOnceTheServerNameIsJudged() throws Exception {
+    client = proxied(name -> "proxy.internal".equals(name) ? addresses(127, 0, 0, 1) : addresses(93, 184, 215, 14));
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+    assertEquals(1, requests.get(), "the request reached the server through the proxy");
+  }
+
+  /**
+   * Through a proxy, a server name that answers an internal address is refused
+   * before the request leaves: the proxy sees nothing.
+   */
+  @Test
+  void aServerNameAnsweringAnInternalAddressIsRefusedBeforeTheProxy() {
+    client = proxied(name -> "proxy.internal".equals(name) ? addresses(127, 0, 0, 1) : addresses(10, 0, 0, 5));
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertInstanceOf(RefusedAddressException.class, root(refused));
+    assertEquals(0, requests.get(), "nothing reached the proxy");
+  }
+
+  /**
+   * A host the proxy selector leaves direct is judged at connection, as with no
+   * proxy at all.
+   */
+  @Test
+  void aHostTheProxySelectorLeavesDirectIsJudgedAtConnection() {
+    ProxySelector direct = new ProxySelector() {
+      @Override
+      public List<Proxy> select(URI uri) {
+        return List.of(Proxy.NO_PROXY);
+      }
+
+      @Override
+      public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+        // nothing to record
+      }
+    };
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, false, Set.of(), name -> addresses(127, 0, 0, 1), direct);
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertInstanceOf(RefusedAddressException.class, root(refused));
+    assertEquals(0, requests.get(), "no connection was opened");
+  }
+
+  /**
+   * With every address allowed, a server name only the proxy can resolve still
+   * reaches the server through it: nothing is looked up before it leaves.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aServerNameOnlyTheProxyResolvesGoesThroughWhenEveryAddressIsAllowed() throws Exception {
+    HostResolver proxyOnly = name -> {
+      if ("proxy.internal".equals(name)) {
+        return addresses(127, 0, 0, 1);
+      }
+      throw new java.net.UnknownHostException(name);
+    };
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), proxyOnly, proxySelector());
+    HttpRequest request = request("PROPFIND", "http://calendar.corp:" + port() + "/dav/");
+    assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+    assertEquals(1, requests.get(), "the request reached the server through the proxy");
+  }
+
+  private GuardedHttpClient proxied(HostResolver resolver) {
+    return new GuardedHttpClient(CONNECT_TIMEOUT, false, Set.of(), resolver, proxySelector());
+  }
+
+  private ProxySelector proxySelector() {
+    return new ProxySelector() {
+      @Override
+      public List<Proxy> select(URI uri) {
+        return List.of(new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("proxy.internal", port())));
+      }
+
+      @Override
+      public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+        // nothing to record
+      }
+    };
+  }
+
   private GuardedHttpClient guarded(boolean allowPrivate, Set<String> exempt, HostResolver resolver) {
-    return new GuardedHttpClient(CONNECT_TIMEOUT, allowPrivate, exempt, resolver);
+    // no proxy, whatever the JVM running the tests is given
+    return new GuardedHttpClient(CONNECT_TIMEOUT, allowPrivate, exempt, resolver, ProxySelector.of(null));
   }
 
   private int port() {

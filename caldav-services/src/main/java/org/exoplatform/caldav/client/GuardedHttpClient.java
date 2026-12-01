@@ -88,6 +88,13 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * {@code exo.agenda.caldav.server.allowedHosts}, read by
  * {@code CaldavServerUrlValidator}).
  * <p>
+ * A proxy the JVM's proxy selector names for a request ({@code http.proxyHost},
+ * {@code https.proxyHost}, {@code http.nonProxyHosts}) is used, as the client
+ * this one replaces used it. The proxy then resolves and dials the server, so
+ * the server's name is judged before the request leaves, with the same
+ * exceptions; the proxy itself is dialled at the address the system lookup
+ * gives.
+ * <p>
  * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
  * start of the send to the answer's headers: waiting for a pooled connection,
  * connecting and reading the headers all count, and the request is cancelled
@@ -139,6 +146,8 @@ public class GuardedHttpClient extends HttpClient {
 
   private final ScheduledExecutorService   deadlines;
 
+  private final ProxySelector              proxySelector;
+
   /**
    * The client with its name resolution handed in, so the guard can be
    * exercised over a table of names.
@@ -152,7 +161,25 @@ public class GuardedHttpClient extends HttpClient {
                     boolean allowPrivateAddresses,
                     Set<String> exemptHosts,
                     HostResolver hostResolver) {
-    this(connectTimeout, allowPrivateAddresses, exemptHosts, hostResolver, newDeadlines());
+    this(connectTimeout, allowPrivateAddresses, exemptHosts, hostResolver, ProxySelector.getDefault(), newDeadlines());
+  }
+
+  /**
+   * The same, with the proxy selector handed in for the tests.
+   *
+   * @param connectTimeout the longest wait to open a connection
+   * @param allowPrivateAddresses whether any private address may be dialled
+   * @param exemptHosts the normalized hosts the guard does not judge
+   * @param hostResolver the lookup the guard judges the answer of
+   * @param proxySelector names the proxy of each request, <code>null</code>
+   *          for none
+   */
+  GuardedHttpClient(Duration connectTimeout,
+                    boolean allowPrivateAddresses,
+                    Set<String> exemptHosts,
+                    HostResolver hostResolver,
+                    ProxySelector proxySelector) {
+    this(connectTimeout, allowPrivateAddresses, exemptHosts, hostResolver, proxySelector, newDeadlines());
   }
 
   /**
@@ -170,8 +197,18 @@ public class GuardedHttpClient extends HttpClient {
                     Set<String> exemptHosts,
                     HostResolver hostResolver,
                     ScheduledExecutorService deadlines) {
+    this(connectTimeout, allowPrivateAddresses, exemptHosts, hostResolver, ProxySelector.getDefault(), deadlines);
+  }
+
+  private GuardedHttpClient(Duration connectTimeout,
+                            boolean allowPrivateAddresses,
+                            Set<String> exemptHosts,
+                            HostResolver hostResolver,
+                            ProxySelector proxySelector,
+                            ScheduledExecutorService deadlines) {
     this.deadlines = deadlines;
     this.connectTimeout = connectTimeout;
+    this.proxySelector = proxySelector != null ? proxySelector : ProxySelector.of(null);
     SafeAddressGuard guard = new SafeAddressGuard(SafeFetchPolicy.builder()
                                                                  .name("caldav")
                                                                  .internalAddressesAllowed(allowPrivateAddresses)
@@ -179,6 +216,11 @@ public class GuardedHttpClient extends HttpClient {
                                                                  .build());
     DnsResolver resolver = new GuardedDnsResolver(guard, exemptHosts, hostResolver);
     this.client = HttpClients.custom()
+                             .setRoutePlanner(new GuardedRoutePlanner(this.proxySelector,
+                                                                      guard,
+                                                                      allowPrivateAddresses,
+                                                                      exemptHosts,
+                                                                      hostResolver))
                              .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
                                                                                             .setDnsResolver(resolver)
                                                                                             .setTlsSocketStrategy(new DefaultClientTlsStrategy(defaultSslContext()))
@@ -420,7 +462,7 @@ public class GuardedHttpClient extends HttpClient {
 
   @Override
   public Optional<ProxySelector> proxy() {
-    return Optional.empty();
+    return Optional.of(proxySelector);
   }
 
   @Override

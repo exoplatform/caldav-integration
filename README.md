@@ -70,6 +70,14 @@ sync, discovery and relay requests share, and by any `HttpCalDavClient` an add-o
 builds for itself. An add-on's own HTTP client (a REST client of its own, for
 example) is not covered.
 
+A proxy set for the JVM (`http.proxyHost`, `https.proxyHost`,
+`http.nonProxyHosts`) is used. The proxy then resolves and dials the server, so
+the server's name is judged before the request leaves, with the same two
+settings (with `allowPrivateAddresses`, nothing is looked up, so a name only the
+proxy resolves still works); the proxy itself is dialled as configured. Between that check and
+the proxy's own lookup, the name can still change: with a proxy, the check of
+the address dialled is the proxy's.
+
 Tuning properties (defaults in parentheses):
 
 - `exo.agenda.caldav.server.allowedSchemes` (`https`) — comma-separated URL
