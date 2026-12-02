@@ -55,10 +55,11 @@ rather than at synchronisation time, where the same refusal is an unexplained
 sync failure. The check **refuses**; it never rewrites what it was given.
 
 What is refused by default: a scheme other than `https`; a host that resolves
-to a loopback, link-local, private, carrier-grade-NAT, multicast, broadcast,
-reserved (240.0.0.0/4), IETF-protocol (192.0.0.0/24) or benchmarking
-(198.18.0.0/15) address, an IPv6 unique-local one, or an IPv6 address embedding
-one of those through NAT64 or 6to4 (every address the name answers with is
+to a this-network (0.0.0.0/8), loopback, link-local, private,
+carrier-grade-NAT, multicast, broadcast, reserved (240.0.0.0/4), IETF-protocol
+(192.0.0.0/24) or benchmarking (198.18.0.0/15) address, an IPv6 unique-local or
+site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
+IPv4-compatible, NAT64 or 6to4) (every address the name answers with is
 judged, not the first); a URL carrying credentials, a fragment, or a port outside the
 allowed set; and a `{username}` placeholder sitting in the scheme or authority,
 where a substituted value could move the request to another host — after the
@@ -79,7 +80,9 @@ settings (with `allowPrivateAddresses`, or for a host listed in `allowedHosts`,
 nothing is looked up, so a name only the proxy resolves still works: prefer
 listing that host); the proxy itself is dialled as configured. Between that check and
 the proxy's own lookup, the name can still change: with a proxy, the check of
-the address dialled is the proxy's.
+the address dialled is the proxy's. A SOCKS proxy set for the JVM
+(`socksProxyHost`) carries the connections that go direct, which it is handed
+with their address already judged.
 
 Tuning properties (defaults in parentheses):
 
@@ -94,7 +97,7 @@ Tuning properties (defaults in parentheses):
   deployment whose CalDAV server genuinely is internal. Prefer it over the
   switch below: it names the one server you mean.
 - `exo.agenda.caldav.server.allowPrivateAddresses` (`false`) — whether ANY
-  loopback, link-local or private address may be declared. The blunt
+  address the check refuses may be declared and dialled. The blunt
   instrument; leave it false unless the internal server's address cannot be
   named ahead of time.
 

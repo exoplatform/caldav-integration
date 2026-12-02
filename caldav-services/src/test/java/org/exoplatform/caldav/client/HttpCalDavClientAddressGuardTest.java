@@ -18,6 +18,7 @@ package org.exoplatform.caldav.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -25,6 +26,8 @@ import static org.mockito.Mockito.when;
 
 import java.net.InetSocketAddress;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import jakarta.annotation.PreDestroy;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +57,10 @@ class HttpCalDavClientAddressGuardTest {
 
   private CalDavEndpoint  endpoint;
 
+  private CaldavServerService internalRegistry;
+
+  private CaldavCredentialsResolver resolver;
+
   /**
    * A loopback server counting the connections that reach it, and the client
    * Spring builds, registered against it.
@@ -70,14 +77,15 @@ class HttpCalDavClientAddressGuardTest {
       exchange.close();
     });
     internal.start();
-    CaldavServerService caldavServerService = mock(CaldavServerService.class);
-    when(caldavServerService.resolveServer(1L))
+    internalRegistry = mock(CaldavServerService.class);
+    when(internalRegistry.resolveServer(1L))
         .thenReturn(new CaldavServer(1L, "agenda.caldavCalendar", "Internal", null,
                                      "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/", true, null, null,
                                      null, null, true, null, null, null, null, null, null, "personal", null, null));
     ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
     doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
-    client = new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials), new CaldavServerUrlValidator("https", "80,443", "", false));
+    resolver = new CaldavCredentialsResolver(credentials);
+    client = new HttpCalDavClient(internalRegistry, resolver, new CaldavServerUrlValidator("https", "80,443", "", false));
     endpoint = client.endpoint(1L, "alice");
   }
 
@@ -102,6 +110,40 @@ class HttpCalDavClientAddressGuardTest {
   }
 
   /**
+   * The client Spring builds lets through a host the declaration check
+   * exempts: the deployment's {@code allowedHosts} reaches the transport.
+   *
+   * @throws Exception when the client cannot read the object
+   */
+  @Test
+  void aHostTheDeclarationCheckExemptsIsReached() throws Exception {
+    HttpCalDavClient exempting = new HttpCalDavClient(internalRegistry,
+                                                      resolver,
+                                                      new CaldavServerUrlValidator("https", "80,443", "127.0.0.1", false));
+    try {
+      try {
+        exempting.fetchObject(exempting.endpoint(1L, "alice"), "/dav/a.ics");
+      } catch (CalDavException e) {
+        // whatever the loopback server answers, it was reached
+      }
+      assertEquals(1, reached.get());
+    } finally {
+      exempting.close();
+    }
+  }
+
+  /**
+   * Spring closes the client when the context stops; without the annotation
+   * its pooled connections and threads would stay alive.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theClientIsClosedWhenTheContextStops() throws Exception {
+    assertTrue(HttpCalDavClient.class.getMethod("close").isAnnotationPresent(PreDestroy.class));
+  }
+
+  /**
    * An add-on that builds its own client with the two-argument constructor is
    * guarded too: an internal address is refused, and the deployment's
    * {@code allowPrivateAddresses} property, read from the system properties,
@@ -109,18 +151,7 @@ class HttpCalDavClientAddressGuardTest {
    */
   @Test
   void aClientBuiltWithTheTwoArgumentConstructorIsGuarded() {
-    CaldavServerService registry = mock(CaldavServerService.class);
-    when(registry.resolveServer(1L))
-        .thenReturn(new CaldavServer(1L, "agenda.caldavCalendar", "Internal", null,
-                                     "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/", true, null, null,
-                                     null, null, true, null, null, null, null, null, null, "personal", null, null));
-    ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
-    try {
-      doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
-    } catch (Exception e) {
-      throw new IllegalStateException(e);
-    }
-    HttpCalDavClient legacy = new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    HttpCalDavClient legacy = new HttpCalDavClient(internalRegistry, resolver);
     try {
       assertThrows(CalDavUnreachableException.class, () -> legacy.fetchObject(legacy.endpoint(1L, "alice"), "/dav/a.ics"));
       assertEquals(0, reached.get());
@@ -128,7 +159,7 @@ class HttpCalDavClientAddressGuardTest {
       legacy.close();
     }
     System.setProperty("exo.agenda.caldav.server.allowPrivateAddresses", "true");
-    HttpCalDavClient allowed = new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    HttpCalDavClient allowed = new HttpCalDavClient(internalRegistry, resolver);
     try {
       try {
         allowed.fetchObject(allowed.endpoint(1L, "alice"), "/dav/a.ics");
@@ -163,19 +194,8 @@ class HttpCalDavClientAddressGuardTest {
   }
 
   private int reachedByALegacyClientWith(String property, String value) {
-    CaldavServerService registry = mock(CaldavServerService.class);
-    when(registry.resolveServer(1L))
-        .thenReturn(new CaldavServer(1L, "agenda.caldavCalendar", "Internal", null,
-                                     "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/", true, null, null,
-                                     null, null, true, null, null, null, null, null, null, "personal", null, null));
-    ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
-    try {
-      doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
-    } catch (Exception e) {
-      throw new IllegalStateException(e);
-    }
     System.setProperty(property, value);
-    HttpCalDavClient legacy = new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    HttpCalDavClient legacy = new HttpCalDavClient(internalRegistry, resolver);
     try {
       legacy.fetchObject(legacy.endpoint(1L, "alice"), "/dav/a.ics");
     } catch (CalDavException e) {

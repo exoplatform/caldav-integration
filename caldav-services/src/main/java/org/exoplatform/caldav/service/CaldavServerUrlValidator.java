@@ -50,9 +50,9 @@ import io.meeds.commons.http.SafeAddressGuard;
  *
  * <p>
  * <b>What it decides.</b> Scheme (https, http only where the deployment opts
- * in), host (loopback, link-local and private ranges refused by default), and
- * shape (no credentials in the URL, no fragment, no port outside the allowed
- * set). It <b>refuses</b>; it never rewrites what it was given, because a
+ * in), host (every range {@link SafeAddressGuard#isBlocked} refuses, refused
+ * by default), and shape (no credentials in the URL, no fragment, no port
+ * outside the allowed set). It <b>refuses</b>; it never rewrites what it was given, because a
  * sanitised address is an address nobody typed and nobody can reason about.
  *
  * <p>
@@ -94,7 +94,7 @@ public class CaldavServerUrlValidator {
   /** Refused: the {@code {username}} placeholder sits in the authority. */
   public static final String       USERNAME_IN_AUTHORITY_MESSAGE = "caldav.server.url.usernameInAuthority";
 
-  /** Refused: the host points at a loopback, link-local or private address. */
+  /** Refused: the host points at an address of a range the check refuses. */
   public static final String       PRIVATE_ADDRESS_MESSAGE      = "caldav.server.url.privateAddress";
 
   /** Refused: the host resolves to nothing. */
@@ -134,9 +134,10 @@ public class CaldavServerUrlValidator {
    * @param allowedHosts comma-separated hosts exempted from the private-address
    *          block — the narrow opt-out, for the deployment whose CalDAV server
    *          genuinely is internal; empty by default
-   * @param allowPrivateAddresses whether ANY private, loopback or link-local
-   *          address may be declared; false by default, and the blunt
-   *          instrument next to the host list above
+   * @param allowPrivateAddresses whether ANY address the check refuses may be
+   *          declared, and dialled by the transports that apply these
+   *          settings; false by default, and the blunt instrument next to the
+   *          host list above
    */
   @Autowired
   public CaldavServerUrlValidator(@Value("${exo.agenda.caldav.server.allowedSchemes:https}")
@@ -325,10 +326,11 @@ public class CaldavServerUrlValidator {
 
   /**
    * Resolves the declared host and refuses it when ANY address it points at is
-   * one the platform must not be driven to — loopback, link-local, private,
-   * carrier-grade NAT, multicast, broadcast, the unspecified address, the
-   * reserved, IETF-protocol and benchmarking ranges, an IPv6 unique-local one,
-   * or an IPv6 address embedding one of those (NAT64, 6to4).
+   * one the platform must not be driven to — this-network (0.0.0.0/8),
+   * loopback, link-local, private, carrier-grade NAT, multicast, broadcast, the
+   * reserved, IETF-protocol and benchmarking ranges, an IPv6 unique-local or
+   * site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
+   * IPv4-compatible, NAT64, 6to4).
    *
    * <p>
    * Every returned address is judged, not the first: a name answering with one

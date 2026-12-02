@@ -27,6 +27,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -271,7 +272,7 @@ public class CaldavServerUrlValidatorTest {
   public void shouldNormaliseTheExemptedHosts() {
     CaldavServerUrlValidator exempted = new CaldavServerUrlValidator("https", "80,443", " [FD00::10] , Example.ORG,b\u00fccher.example",
                                                                      false, host -> new InetAddress[0]);
-    assertEquals(java.util.Set.of("fd00::10", "example.org", "xn--bcher-kva.example"), exempted.getAllowedHosts());
+    assertEquals(Set.of("fd00::10", "example.org", "xn--bcher-kva.example"), exempted.getAllowedHosts());
   }
 
   /**

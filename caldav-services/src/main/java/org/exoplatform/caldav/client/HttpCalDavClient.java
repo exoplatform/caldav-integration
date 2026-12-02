@@ -101,6 +101,9 @@ import org.exoplatform.services.log.Log;
 @Component
 public class HttpCalDavClient implements CalDavClient {
 
+  /** Deployment property: the hosts exempted from the address check (the declaration check's own setting). */
+  static final String                 ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
+
   private static final Log            LOG                       = ExoLogger.getLogger(HttpCalDavClient.class);
 
   private static final String         DAV_NS                    = "DAV:";
@@ -145,9 +148,6 @@ public class HttpCalDavClient implements CalDavClient {
 
   /** Deployment property: whether any private address may be dialled (the declaration check's own setting). */
   private static final String         ALLOW_PRIVATE_PROPERTY    = "exo.agenda.caldav.server.allowPrivateAddresses";
-
-  /** Deployment property: the hosts exempted from the address check (the declaration check's own setting). */
-  static final String                 ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
 
   /** Deployment property naming the connect timeout, in seconds. */
   private static final String         CONNECT_TIMEOUT_PROPERTY  = "exo.agenda.caldav.client.connectTimeoutSeconds";
@@ -298,7 +298,10 @@ public class HttpCalDavClient implements CalDavClient {
    * ({@code exo.agenda.caldav.server.allowPrivateAddresses} and
    * {@code allowedHosts}) are read from the system properties the kernel
    * exports, the same values the check reads. Every connection is made by the
-   * {@link GuardedHttpClient}.
+   * {@link GuardedHttpClient}, which judges the address each connection dials
+   * and refuses an internal one, unless these two settings exempt it. The
+   * caller closes the client with {@link #close()}; the inferred destroy method
+   * of a {@code @Bean} does.
    *
    * @param caldavServerService the registry every endpoint is resolved from
    * @param caldavCredentialsResolver the credentials seam

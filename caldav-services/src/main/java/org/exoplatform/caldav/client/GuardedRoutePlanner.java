@@ -34,7 +34,8 @@ import io.meeds.commons.http.SafeAddressGuard;
  * The route of a request: through the proxy the JVM's proxy selector names for
  * it, else direct. Through a proxy, the proxy resolves and dials the server, so
  * the server's name is judged here, before the request leaves (unless any
- * address is allowed, which a name only the proxy resolves needs), and the proxy,
+ * address is allowed or the host is one the settings exempt, which a name only
+ * the proxy resolves needs: then it is not looked up), and the proxy,
  * which an administrator configured, is dialled at the address the system
  * lookup gives. A direct connection is judged by the resolver of the
  * connection manager.

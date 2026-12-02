@@ -100,7 +100,11 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
  * start of the send to the answer's headers: waiting for a pooled connection,
  * connecting and reading the headers all count, and the request is cancelled
- * when it runs out. Once the headers are in, each read of the body waits at
+ * when it runs out. A connect or a TLS handshake in progress when it runs out
+ * ends then. A name lookup in progress is not interrupted: when the deadline
+ * runs out during it, the send returns once the lookup, and the connect (at
+ * most the connect timeout) and TLS handshake that follow it, are done. Once
+ * the headers are in, each read of the body waits at
  * most the request timeout; only a {@code CalDavDeadline} bounds the whole
  * body.
  * <p>
