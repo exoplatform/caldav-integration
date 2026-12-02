@@ -27,6 +27,7 @@ import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.protocol.HttpContext;
 
 import io.meeds.commons.http.HostResolver;
+import io.meeds.commons.http.RefusedAddressException;
 import io.meeds.commons.http.SafeAddressGuard;
 
 /**
@@ -67,19 +68,26 @@ final class GuardedRoutePlanner extends SystemDefaultRoutePlanner {
       return null;
     }
     String host = GuardedHttpClient.normalizeHost(target.getHostName());
-    try {
-      // with every address allowed nothing can be refused, and the name may be
-      // one only the proxy resolves
-      if (!allowPrivateAddresses && !exemptHosts.contains(host)) {
+    // with every address allowed, or for an allowed host, nothing is looked up:
+    // the name may be one only the proxy resolves
+    if (!allowPrivateAddresses && !exemptHosts.contains(host)) {
+      try {
         guard.resolveAllowed(host);
+      } catch (RefusedAddressException e) {
+        throw new HttpException("The CalDAV server " + host + " points at an address the platform may not reach", e);
+      } catch (UnknownHostException e) {
+        throw new HttpException("The CalDAV server " + host + " does not resolve on this server, so it cannot be checked before "
+            + "the proxy; list it in " + HttpCalDavClient.ALLOWED_HOSTS_PROPERTY + " to send it to the proxy unchecked", e);
       }
-      if (proxy.getAddress() != null) {
-        return proxy;
-      }
+    }
+    if (proxy.getAddress() != null) {
+      return proxy;
+    }
+    try {
       InetAddress[] addresses = lookup.resolve(proxy.getHostName());
       return new HttpHost(proxy.getSchemeName(), addresses[0], proxy.getHostName(), proxy.getPort());
     } catch (UnknownHostException e) {
-      throw new HttpException("No route to " + host + " through the proxy " + proxy.toHostString(), e);
+      throw new HttpException("The proxy " + proxy.toHostString() + " does not resolve", e);
     }
   }
 

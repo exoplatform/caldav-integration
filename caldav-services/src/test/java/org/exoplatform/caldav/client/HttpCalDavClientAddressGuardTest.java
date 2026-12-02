@@ -35,6 +35,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.exoplatform.caldav.model.CaldavServer;
 import org.exoplatform.caldav.provider.CaldavCredentialsResolver;
 import org.exoplatform.caldav.service.CaldavServerService;
+import org.exoplatform.caldav.service.CaldavServerUrlValidator;
 import org.exoplatform.services.connector.credentials.ConnectorCredentialsService;
 import org.exoplatform.services.connector.credentials.HttpConnectorCredentials;
 
@@ -76,7 +77,7 @@ class HttpCalDavClientAddressGuardTest {
                                      null, null, true, null, null, null, null, null, null, "personal", null, null));
     ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
     doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
-    client = new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials), new org.exoplatform.caldav.service.CaldavServerUrlValidator("https", "80,443", "", false));
+    client = new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials), new CaldavServerUrlValidator("https", "80,443", "", false));
     endpoint = client.endpoint(1L, "alice");
   }
 
@@ -141,5 +142,48 @@ class HttpCalDavClientAddressGuardTest {
       System.clearProperty("exo.agenda.caldav.server.allowPrivateAddresses");
       allowed.close();
     }
+  }
+
+  /**
+   * The two-argument constructor reads the deployment's {@code allowedHosts}
+   * too: a listed host is not checked.
+   */
+  @Test
+  void aClientBuiltWithTheTwoArgumentConstructorLetsAnAllowedHostThrough() {
+    assertEquals(1, reachedByALegacyClientWith("exo.agenda.caldav.server.allowedHosts", "example.org, 127.0.0.1"));
+  }
+
+  /**
+   * The two-argument constructor reads {@code allowPrivateAddresses} as Spring
+   * reads it for the declaration check: "yes" lifts the refusal too.
+   */
+  @Test
+  void aClientBuiltWithTheTwoArgumentConstructorReadsAllowPrivateAddressesAsTheDeclarationCheck() {
+    assertEquals(1, reachedByALegacyClientWith("exo.agenda.caldav.server.allowPrivateAddresses", " yes "));
+  }
+
+  private int reachedByALegacyClientWith(String property, String value) {
+    CaldavServerService registry = mock(CaldavServerService.class);
+    when(registry.resolveServer(1L))
+        .thenReturn(new CaldavServer(1L, "agenda.caldavCalendar", "Internal", null,
+                                     "http://127.0.0.1:" + internal.getAddress().getPort() + "/dav/", true, null, null,
+                                     null, null, true, null, null, null, null, null, null, "personal", null, null));
+    ConnectorCredentialsService credentials = mock(ConnectorCredentialsService.class);
+    try {
+      doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    System.setProperty(property, value);
+    HttpCalDavClient legacy = new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    try {
+      legacy.fetchObject(legacy.endpoint(1L, "alice"), "/dav/a.ics");
+    } catch (CalDavException e) {
+      // whatever the loopback server answers, it was reached unless refused
+    } finally {
+      System.clearProperty(property);
+      legacy.close();
+    }
+    return reached.get();
   }
 }

@@ -33,6 +33,7 @@ import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
@@ -160,7 +161,8 @@ class GuardedHttpClientTest {
   void aNameAnsweringAnInternalAddressAmongOthersIsRefused() {
     client = guarded(false, Set.of(), name -> new InetAddress[] { addresses(93, 184, 216, 34)[0], addresses(127, 0, 0, 1)[0] });
     HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
-    assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertInstanceOf(RefusedAddressException.class, root(refused));
     assertEquals(0, requests.get());
   }
 
@@ -257,7 +259,8 @@ class GuardedHttpClientTest {
       InetAddress address = InetAddress.getByName(literal);
       client = guarded(false, Set.of(), name -> new InetAddress[] { address });
       HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
-      assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()), literal);
+      IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()), literal);
+      assertInstanceOf(RefusedAddressException.class, root(refused), literal);
       client.close();
     }
     assertEquals(0, requests.get());
@@ -424,7 +427,52 @@ class GuardedHttpClientTest {
     HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
     IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
     assertInstanceOf(RefusedAddressException.class, root(refused));
+    assertTrue(refused.getMessage().contains("points at an address the platform may not reach"), refused.getMessage());
     assertEquals(0, requests.get(), "nothing reached the proxy");
+  }
+
+  /**
+   * Through a proxy, a server name that does not resolve here is not sent
+   * unchecked, and the refusal names the setting that lets it through.
+   */
+  @Test
+  void aServerNameThatDoesNotResolveHereIsNotSentToTheProxyUnchecked() {
+    client = proxied(proxyOnly());
+    HttpRequest request = request("PROPFIND", "http://calendar.corp:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertTrue(refused.getMessage().contains("exo.agenda.caldav.server.allowedHosts"), refused.getMessage());
+    assertEquals(0, requests.get(), "nothing reached the proxy");
+  }
+
+  /**
+   * An allowed host is not looked up before the proxy either: a name only the
+   * proxy resolves reaches the server through it.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anAllowedHostOnlyTheProxyResolvesGoesThroughTheProxy() throws Exception {
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, false, Set.of("calendar.corp"), proxyOnly(), proxySelector());
+    HttpRequest request = request("PROPFIND", "http://calendar.corp:" + port() + "/dav/");
+    assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+    assertEquals(1, requests.get(), "the request reached the server through the proxy");
+  }
+
+  /**
+   * A proxy whose name does not resolve is reported as such.
+   */
+  @Test
+  void aProxyThatDoesNotResolveIsReportedAsSuch() {
+    client = proxied(name -> {
+      if ("proxy.internal".equals(name)) {
+        throw new UnknownHostException(name);
+      }
+      return addresses(93, 184, 215, 14);
+    });
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertTrue(refused.getMessage().contains("The proxy proxy.internal"), refused.getMessage());
+    assertEquals(0, requests.get(), "nothing was sent");
   }
 
   /**
@@ -459,16 +507,19 @@ class GuardedHttpClientTest {
    */
   @Test
   void aServerNameOnlyTheProxyResolvesGoesThroughWhenEveryAddressIsAllowed() throws Exception {
-    HostResolver proxyOnly = name -> {
-      if ("proxy.internal".equals(name)) {
-        return addresses(127, 0, 0, 1);
-      }
-      throw new java.net.UnknownHostException(name);
-    };
-    client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), proxyOnly, proxySelector());
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), proxyOnly(), proxySelector());
     HttpRequest request = request("PROPFIND", "http://calendar.corp:" + port() + "/dav/");
     assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
     assertEquals(1, requests.get(), "the request reached the server through the proxy");
+  }
+
+  private static HostResolver proxyOnly() {
+    return name -> {
+      if ("proxy.internal".equals(name)) {
+        return addresses(127, 0, 0, 1);
+      }
+      throw new UnknownHostException(name);
+    };
   }
 
   private GuardedHttpClient proxied(HostResolver resolver) {
@@ -498,7 +549,7 @@ class GuardedHttpClientTest {
     return server.getAddress().getPort();
   }
 
-  private static InetAddress[] addresses(int... octets) throws java.net.UnknownHostException {
+  private static InetAddress[] addresses(int... octets) throws UnknownHostException {
     byte[] bytes = new byte[octets.length];
     for (int i = 0; i < octets.length; i++) {
       bytes[i] = (byte) octets[i];

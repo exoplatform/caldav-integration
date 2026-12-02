@@ -36,6 +36,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -47,6 +48,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLContext;
@@ -89,10 +91,10 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * {@code CaldavServerUrlValidator}).
  * <p>
  * A proxy the JVM's proxy selector names for a request ({@code http.proxyHost},
- * {@code https.proxyHost}, {@code http.nonProxyHosts}) is used, as the client
- * this one replaces used it. The proxy then resolves and dials the server, so
- * the server's name is judged before the request leaves, with the same
- * exceptions; the proxy itself is dialled at the address the system lookup
+ * {@code https.proxyHost}, {@code http.nonProxyHosts}) is honoured. The proxy
+ * then resolves and dials the server, so the server's name is judged before
+ * the request leaves, with the same exceptions, and a host they exempt is not
+ * looked up; the proxy itself is dialled at the address the system lookup
  * gives.
  * <p>
  * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
@@ -102,8 +104,8 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * most the request timeout; only a {@code CalDavDeadline} bounds the whole
  * body.
  * <p>
- * Redirects are never followed, nothing is cached, and nothing is retried: the
- * semantics of the client this one replaces. Only the calls the CalDAV
+ * Redirects are never followed, nothing is cached, and nothing is retried.
+ * Only the calls the CalDAV
  * clients make are supported: a request with an in-memory body, answered with
  * any body handler; asynchronous sends run the synchronous one.
  */
@@ -133,7 +135,7 @@ public class GuardedHttpClient extends HttpClient {
   /** A request whose headers came in before its deadline. */
   private static final int                 DONE                   = 2;
 
-  /** Connections to one server: the JDK client this one replaces had no cap, the relay serves one request per thread. */
+  /** Connections to one server: the relay holds one per request thread. */
   private static final int                 MAX_CONNECTIONS_PER_ROUTE = 100;
 
   private static final int                 MAX_CONNECTIONS_TOTAL  = 200;
@@ -300,28 +302,6 @@ public class GuardedHttpClient extends HttpClient {
     }
   }
 
-  private static ScheduledExecutorService newDeadlines() {
-    ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
-      Thread thread = new Thread(runnable, "caldav-deadline");
-      thread.setDaemon(true);
-      return thread;
-    });
-    executor.setRemoveOnCancelPolicy(true);
-    return executor;
-  }
-
-  /**
-   * The JVM's default TLS context, so that its trust store and, when set, its
-   * client key store apply as they do to the JDK client.
-   */
-  private static SSLContext defaultSslContext() {
-    try {
-      return SSLContext.getDefault();
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
-  }
-
   @Override
   public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler) throws IOException,
                                                                                             InterruptedException {
@@ -376,47 +356,6 @@ public class GuardedHttpClient extends HttpClient {
     }
   }
 
-  /**
-   * Sends a request and answers once its headers are in, within one deadline
-   * when the request has a timeout: the wait for a connection from the pool,
-   * the connection and the headers all count, and the request is cancelled
-   * when it runs out. A send on a closed transport fails as an
-   * {@link IOException}.
-   */
-  private ClassicHttpResponse open(HttpUriRequestBase upstream, Duration timeout) throws IOException {
-    AtomicInteger state = new AtomicInteger(PENDING);
-    ScheduledFuture<?> timer = null;
-    ClassicHttpResponse response;
-    try {
-      if (timeout != null) {
-        timer = deadlines.schedule(() -> {
-          if (state.compareAndSet(PENDING, EXPIRED)) {
-            upstream.cancel();
-          }
-        }, timeout.toNanos(), TimeUnit.NANOSECONDS);
-      }
-      response = client.executeOpen(null, upstream, null);
-    } catch (IOException | RuntimeException e) {
-      if (!state.compareAndSet(PENDING, DONE)) {
-        throw new HttpTimeoutException("The request timed out");
-      }
-      if (e instanceof RejectedExecutionException || e instanceof IllegalStateException) {
-        throw new IOException("The transport is closed", e);
-      }
-      throw e;
-    } finally {
-      if (timer != null) {
-        timer.cancel(false);
-      }
-    }
-    if (!state.compareAndSet(PENDING, DONE)) {
-      // the deadline ran out as the headers came in
-      abort(response);
-      throw new HttpTimeoutException("The request timed out");
-    }
-    return response;
-  }
-
   @Override
   public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
     return sendAsync(request, handler, null);
@@ -430,10 +369,10 @@ public class GuardedHttpClient extends HttpClient {
       try {
         return send(request, handler);
       } catch (IOException e) {
-        throw new java.util.concurrent.CompletionException(e);
+        throw new CompletionException(e);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        throw new java.util.concurrent.CompletionException(e);
+        throw new CompletionException(e);
       }
     }, pumps);
   }
@@ -488,6 +427,69 @@ public class GuardedHttpClient extends HttpClient {
   @Override
   public Optional<Executor> executor() {
     return Optional.of(pumps);
+  }
+
+  /**
+   * Sends a request and answers once its headers are in, within one deadline
+   * when the request has a timeout: the wait for a connection from the pool,
+   * the connection and the headers all count, and the request is cancelled
+   * when it runs out. A send on a closed transport fails as an
+   * {@link IOException}.
+   */
+  private ClassicHttpResponse open(HttpUriRequestBase upstream, Duration timeout) throws IOException {
+    AtomicInteger state = new AtomicInteger(PENDING);
+    ScheduledFuture<?> timer = null;
+    ClassicHttpResponse response;
+    try {
+      if (timeout != null) {
+        timer = deadlines.schedule(() -> {
+          if (state.compareAndSet(PENDING, EXPIRED)) {
+            upstream.cancel();
+          }
+        }, timeout.toNanos(), TimeUnit.NANOSECONDS);
+      }
+      response = client.executeOpen(null, upstream, null);
+    } catch (IOException | RuntimeException e) {
+      if (!state.compareAndSet(PENDING, DONE)) {
+        throw new HttpTimeoutException("The request timed out");
+      }
+      if (e instanceof RejectedExecutionException || e instanceof IllegalStateException) {
+        throw new IOException("The transport is closed", e);
+      }
+      throw e;
+    } finally {
+      if (timer != null) {
+        timer.cancel(false);
+      }
+    }
+    if (!state.compareAndSet(PENDING, DONE)) {
+      // the deadline ran out as the headers came in
+      abort(response);
+      throw new HttpTimeoutException("The request timed out");
+    }
+    return response;
+  }
+
+  private static ScheduledExecutorService newDeadlines() {
+    ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+      Thread thread = new Thread(runnable, "caldav-deadline");
+      thread.setDaemon(true);
+      return thread;
+    });
+    executor.setRemoveOnCancelPolicy(true);
+    return executor;
+  }
+
+  /**
+   * The JVM's default TLS context, so that its trust store and, when set, its
+   * client key store apply as they do to the JDK client.
+   */
+  private static SSLContext defaultSslContext() {
+    try {
+      return SSLContext.getDefault();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
@@ -552,7 +554,7 @@ public class GuardedHttpClient extends HttpClient {
     try {
       byte[] body = bytes.get(30, TimeUnit.SECONDS);
       return body;
-    } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
+    } catch (ExecutionException | TimeoutException e) {
       throw new IOException("The request body could not be read", e);
     }
   }

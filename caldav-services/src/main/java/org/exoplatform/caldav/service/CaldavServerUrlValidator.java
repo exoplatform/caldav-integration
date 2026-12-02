@@ -326,8 +326,9 @@ public class CaldavServerUrlValidator {
   /**
    * Resolves the declared host and refuses it when ANY address it points at is
    * one the platform must not be driven to — loopback, link-local, private,
-   * carrier-grade NAT, multicast, broadcast, the unspecified address, or an
-   * IPv6 unique-local one.
+   * carrier-grade NAT, multicast, broadcast, the unspecified address, the
+   * reserved, IETF-protocol and benchmarking ranges, an IPv6 unique-local one,
+   * or an IPv6 address embedding one of those (NAT64, 6to4).
    *
    * <p>
    * Every returned address is judged, not the first: a name answering with one

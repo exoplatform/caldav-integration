@@ -52,6 +52,8 @@ import org.apache.commons.lang3.Strings;
 import jakarta.annotation.PreDestroy;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.convert.ConversionException;
+import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -145,7 +147,7 @@ public class HttpCalDavClient implements CalDavClient {
   private static final String         ALLOW_PRIVATE_PROPERTY    = "exo.agenda.caldav.server.allowPrivateAddresses";
 
   /** Deployment property: the hosts exempted from the address check (the declaration check's own setting). */
-  private static final String         ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
+  static final String                 ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
 
   /** Deployment property naming the connect timeout, in seconds. */
   private static final String         CONNECT_TIMEOUT_PROPERTY  = "exo.agenda.caldav.client.connectTimeoutSeconds";
@@ -303,7 +305,7 @@ public class HttpCalDavClient implements CalDavClient {
    */
   public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
     this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
-                                             Boolean.parseBoolean(System.getProperty(ALLOW_PRIVATE_PROPERTY, "false")),
+                                             booleanProperty(ALLOW_PRIVATE_PROPERTY),
                                              Arrays.asList(StringUtils.split(System.getProperty(ALLOWED_HOSTS_PROPERTY, ""), ','))),
          caldavServerService,
          caldavCredentialsResolver);
@@ -1721,6 +1723,27 @@ public class HttpCalDavClient implements CalDavClient {
   private Duration requestTimeout() {
     return CalDavDeadline.bound(Duration.ofSeconds(intProperty(REQUEST_TIMEOUT_PROPERTY, DEFAULT_REQUEST_TIMEOUT)),
                                 "a request to the calendar server");
+  }
+
+  /**
+   * A boolean deployment property, read as Spring reads the same setting for
+   * the declaration check ({@code true}, {@code on}, {@code yes} or {@code 1},
+   * trimmed); false when unset or unreadable.
+   *
+   * @param name property name
+   * @return the configured value
+   */
+  private static boolean booleanProperty(String name) {
+    String value = System.getProperty(name);
+    if (StringUtils.isBlank(value)) {
+      return false;
+    }
+    try {
+      return Boolean.TRUE.equals(DefaultConversionService.getSharedInstance().convert(value, Boolean.class));
+    } catch (ConversionException e) {
+      LOG.warn("The setting {} is not a boolean ({}), read as false", name, value);
+      return false;
+    }
   }
 
   /**

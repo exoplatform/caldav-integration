@@ -40,6 +40,7 @@ import static org.mockito.Mockito.lenient;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
@@ -50,6 +51,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.sun.net.httpserver.HttpServer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1433,8 +1437,8 @@ public class CaldavRelayServiceTest {
   @Test
   public void shouldAnswerBadGatewayWithoutConnectingToAnInternalAddress() throws Exception {
     givenConnectedUser(SERVER_ID);
-    com.sun.net.httpserver.HttpServer internal = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-    java.util.concurrent.atomic.AtomicInteger reached = new java.util.concurrent.atomic.AtomicInteger();
+    HttpServer internal = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    AtomicInteger reached = new AtomicInteger();
     internal.createContext("/", exchange -> {
       reached.incrementAndGet();
       exchange.sendResponseHeaders(207, -1);
@@ -1476,8 +1480,8 @@ public class CaldavRelayServiceTest {
   @Test
   public void shouldAnswerBadGatewayAfterTheServiceIsShutDown() throws Exception {
     givenConnectedUser(SERVER_ID);
-    com.sun.net.httpserver.HttpServer open = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-    java.util.concurrent.atomic.AtomicInteger reached = new java.util.concurrent.atomic.AtomicInteger();
+    HttpServer open = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    AtomicInteger reached = new AtomicInteger();
     open.createContext("/", exchange -> {
       reached.incrementAndGet();
       exchange.sendResponseHeaders(207, -1);

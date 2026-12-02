@@ -55,9 +55,11 @@ rather than at synchronisation time, where the same refusal is an unexplained
 sync failure. The check **refuses**; it never rewrites what it was given.
 
 What is refused by default: a scheme other than `https`; a host that resolves
-to a loopback, link-local, private, carrier-grade-NAT, multicast, broadcast or
-IPv6 unique-local address (every address the name answers with is judged, not
-the first); a URL carrying credentials, a fragment, or a port outside the
+to a loopback, link-local, private, carrier-grade-NAT, multicast, broadcast,
+reserved (240.0.0.0/4), IETF-protocol (192.0.0.0/24) or benchmarking
+(198.18.0.0/15) address, an IPv6 unique-local one, or an IPv6 address embedding
+one of those through NAT64 or 6to4 (every address the name answers with is
+judged, not the first); a URL carrying credentials, a fragment, or a port outside the
 allowed set; and a `{username}` placeholder sitting in the scheme or authority,
 where a substituted value could move the request to another host — after the
 authority it is fine, and that is where it belongs.
@@ -65,16 +67,17 @@ authority it is fine, and that is where it belongs.
 **Declaration and connection.** The check above gives the administrator an
 early, readable refusal. The address of each connection to a declared server is
 judged again when it is dialled, with the same ranges and the same two
-settings (`allowPrivateAddresses`, `allowedHosts`), by the transport the add-on's
-sync, discovery and relay requests share, and by any `HttpCalDavClient` an add-on
-builds for itself. An add-on's own HTTP client (a REST client of its own, for
+settings (`allowPrivateAddresses`, `allowedHosts`), by the same transport class
+in the add-on's sync, discovery and relay requests, and in any `HttpCalDavClient`
+an add-on builds for itself. An add-on's own HTTP client (a REST client of its own, for
 example) is not covered.
 
 A proxy set for the JVM (`http.proxyHost`, `https.proxyHost`,
 `http.nonProxyHosts`) is used. The proxy then resolves and dials the server, so
 the server's name is judged before the request leaves, with the same two
-settings (with `allowPrivateAddresses`, nothing is looked up, so a name only the
-proxy resolves still works); the proxy itself is dialled as configured. Between that check and
+settings (with `allowPrivateAddresses`, or for a host listed in `allowedHosts`,
+nothing is looked up, so a name only the proxy resolves still works: prefer
+listing that host); the proxy itself is dialled as configured. Between that check and
 the proxy's own lookup, the name can still change: with a proxy, the check of
 the address dialled is the proxy's.
 
