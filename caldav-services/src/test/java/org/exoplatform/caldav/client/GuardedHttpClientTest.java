@@ -405,24 +405,33 @@ class GuardedHttpClientTest {
   }
 
   /**
-   * A name lookup that outlasts the request's deadline has its answer refused:
-   * the send is a timeout, and nothing is dialled once the deadline ran out.
+   * A name lookup that outlasts the request's deadline: the deadline runs out
+   * while the lookup waits, the send is a timeout, and the lookup's answer is
+   * not dialled.
    *
    * @throws Exception never
    */
   @Test
   void aLookupThatOutlastsTheDeadlineDialsNothing() throws Exception {
+    CountDownLatch lookingUp = new CountDownLatch(1);
     CountDownLatch expired = new CountDownLatch(1);
     ScheduledExecutorService deadlines = new ScheduledThreadPoolExecutor(1) {
       @Override
       public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
         return super.schedule(() -> {
+          try {
+            lookingUp.await(5, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+          }
           command.run();
           expired.countDown();
         }, delay, unit);
       }
     };
     HostResolver outlastingTheDeadline = name -> {
+      lookingUp.countDown();
       try {
         expired.await(5, TimeUnit.SECONDS);
       } catch (InterruptedException e) {
@@ -471,29 +480,6 @@ class GuardedHttpClientTest {
         socket.close();
       }
     }
-  }
-
-  private static ServerSocket listenOrSkip(InetAddress address, int port) {
-    try {
-      return new ServerSocket(port, 5, address);
-    } catch (IOException e) {
-      assumeTrue(false, "no second loopback address to listen on here: " + e);
-      return null;
-    }
-  }
-
-  private static void fillTheQueueOrSkip(ServerSocket server, List<Socket> queued) throws IOException {
-    for (int i = 0; i < 20; i++) {
-      Socket socket = new Socket();
-      try {
-        socket.connect(server.getLocalSocketAddress(), 200);
-        queued.add(socket);
-      } catch (SocketTimeoutException e) {
-        socket.close();
-        return;
-      }
-    }
-    assumeTrue(false, "a full queue of connections does not make dialling hang here");
   }
 
   /**
@@ -657,6 +643,32 @@ class GuardedHttpClientTest {
                       .header("Depth", "0")
                       .timeout(Duration.ofSeconds(5))
                       .build();
+  }
+
+  private static ServerSocket listenOrSkip(InetAddress address, int port) {
+    try {
+      return new ServerSocket(port, 5, address);
+    } catch (IOException e) {
+      assumeTrue(false, "no second loopback address to listen on here: " + e);
+      return null;
+    }
+  }
+
+  private static void fillTheQueueOrSkip(ServerSocket server, List<Socket> queued) throws IOException {
+    for (int i = 0; i < 20; i++) {
+      Socket socket = new Socket();
+      try {
+        socket.connect(server.getLocalSocketAddress(), 200);
+        queued.add(socket);
+      } catch (SocketTimeoutException e) {
+        socket.close();
+        return;
+      } catch (IOException e) {
+        socket.close();
+        assumeTrue(false, "a full queue of connections refuses the dial here instead of making it hang: " + e);
+      }
+    }
+    assumeTrue(false, "a full queue of connections does not make dialling hang here");
   }
 
   private static Throwable root(Throwable throwable) {

@@ -18,7 +18,6 @@ package org.exoplatform.caldav.client;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InterruptedIOException;
 import java.net.Authenticator;
 import java.net.CookieHandler;
 import java.net.IDN;
@@ -26,7 +25,6 @@ import java.net.InetAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.Socket;
-import java.net.SocketAddress;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -54,26 +52,20 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hc.client5.http.DnsResolver;
-import org.apache.hc.client5.http.SchemePortResolver;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
-import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
-import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
-import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
-import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.core5.http.ClassicHttpResponse;
-import org.apache.hc.core5.http.URIScheme;
-import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.io.ModalCloseable;
@@ -519,7 +511,8 @@ public class GuardedHttpClient extends HttpClient {
    */
   static Socket openSocket(Proxy socksProxy) {
     AtomicInteger state = SEND_STATE.get();
-    return socksProxy == null ? new DeadlineSocket(state) : new DeadlineSocket(socksProxy, state);
+    BooleanSupplier expired = () -> state != null && state.get() == EXPIRED;
+    return socksProxy == null ? new DeadlineSocket(expired) : new DeadlineSocket(socksProxy, expired);
   }
 
   /**
@@ -587,57 +580,6 @@ public class GuardedHttpClient extends HttpClient {
     } catch (ExecutionException | TimeoutException e) {
       throw new IOException("The request body could not be read", e);
     }
-  }
-
-  /**
-   * The pool builder whose connections open their sockets with
-   * {@link GuardedHttpClient#openSocket}.
-   */
-  private static final class DeadlinePoolBuilder extends PoolingHttpClientConnectionManagerBuilder {
-
-    @Override
-    protected HttpClientConnectionOperator createConnectionOperator(SchemePortResolver schemePortResolver,
-                                                                    DnsResolver dnsResolver,
-                                                                    TlsSocketStrategy tlsSocketStrategy) {
-      return new DefaultHttpClientConnectionOperator(GuardedHttpClient::openSocket,
-                                                     schemePortResolver,
-                                                     dnsResolver,
-                                                     RegistryBuilder.<TlsSocketStrategy> create()
-                                                                    .register(URIScheme.HTTPS.id, tlsSocketStrategy)
-                                                                    .build());
-    }
-
-  }
-
-  /**
-   * A socket that refuses to connect once the deadline of its send has run
-   * out. The connection manager binds the connection to the socket before it
-   * connects it, so a deadline that runs out later closes the socket through
-   * the cancelled connection; one that ran out before, during the name lookup
-   * or while another address of the host was dialled, is seen here.
-   */
-  private static final class DeadlineSocket extends Socket {
-
-    private final AtomicInteger state;
-
-    DeadlineSocket(AtomicInteger state) {
-      this.state = state;
-    }
-
-    DeadlineSocket(Proxy socksProxy, AtomicInteger state) {
-      super(socksProxy);
-      this.state = state;
-    }
-
-    @Override
-    public void connect(SocketAddress endpoint, int timeout) throws IOException {
-      if (state != null && state.get() == EXPIRED) {
-        close();
-        throw new InterruptedIOException("The request timed out before " + endpoint + " was dialled");
-      }
-      super.connect(endpoint, timeout);
-    }
-
   }
 
 }
