@@ -18,11 +18,15 @@ package org.exoplatform.caldav.client;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.Authenticator;
 import java.net.CookieHandler;
 import java.net.IDN;
 import java.net.InetAddress;
+import java.net.Proxy;
 import java.net.ProxySelector;
+import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -56,14 +60,20 @@ import javax.net.ssl.SSLParameters;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.SchemePortResolver;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.core5.http.ClassicHttpResponse;
+import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.io.entity.ByteArrayEntity;
 import org.apache.hc.core5.io.CloseMode;
 import org.apache.hc.core5.io.ModalCloseable;
@@ -101,11 +111,10 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * start of the send to the answer's headers: waiting for a pooled connection,
  * connecting and reading the headers all count, and the request is cancelled
  * when it runs out. A connect or a TLS handshake in progress when it runs out
- * ends then. A name lookup in progress is not interrupted: when the deadline
- * runs out during it, the send returns once the lookup, and the connect (at
- * most the connect timeout) and TLS handshake that follow it, are done. Once
- * the headers are in, each read of the body waits at
- * most the request timeout; only a {@code CalDavDeadline} bounds the whole
+ * ends then, and nothing is dialled after it: a name lookup in progress is not
+ * interrupted, so the send returns once the lookup is done, without dialling
+ * its answer, nor the next address of a host that answers several. Once the
+ * headers are in, each read of the body waits at most the request timeout; only a {@code CalDavDeadline} bounds the whole
  * body.
  * <p>
  * Redirects are never followed, nothing is cached, and nothing is retried.
@@ -138,6 +147,9 @@ public class GuardedHttpClient extends HttpClient {
 
   /** A request whose headers came in before its deadline. */
   private static final int                 DONE                   = 2;
+
+  /** The deadline state of the send the thread runs, which its sockets read before they connect. */
+  private static final ThreadLocal<AtomicInteger> SEND_STATE      = new ThreadLocal<>();
 
   /** Connections to one server: the relay holds one per request thread. */
   private static final int                 MAX_CONNECTIONS_PER_ROUTE = 100;
@@ -227,15 +239,14 @@ public class GuardedHttpClient extends HttpClient {
                                                                       allowPrivateAddresses,
                                                                       exemptHosts,
                                                                       hostResolver))
-                             .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
-                                                                                            .setDnsResolver(resolver)
-                                                                                            .setTlsSocketStrategy(new DefaultClientTlsStrategy(defaultSslContext()))
-                                                                                            .setMaxConnPerRoute(MAX_CONNECTIONS_PER_ROUTE)
-                                                                                            .setMaxConnTotal(MAX_CONNECTIONS_TOTAL)
-                                                                                            .setDefaultConnectionConfig(ConnectionConfig.custom()
-                                                                                                                                        .setConnectTimeout(Timeout.of(connectTimeout))
-                                                                                                                                        .build())
-                                                                                            .build())
+                             .setConnectionManager(new DeadlinePoolBuilder().setDnsResolver(resolver)
+                                                                            .setTlsSocketStrategy(new DefaultClientTlsStrategy(defaultSslContext()))
+                                                                            .setMaxConnPerRoute(MAX_CONNECTIONS_PER_ROUTE)
+                                                                            .setMaxConnTotal(MAX_CONNECTIONS_TOTAL)
+                                                                            .setDefaultConnectionConfig(ConnectionConfig.custom()
+                                                                                                                        .setConnectTimeout(Timeout.of(connectTimeout))
+                                                                                                                        .build())
+                                                                            .build())
                              .setDefaultRequestConfig(RequestConfig.custom()
                                                                    .setRedirectsEnabled(false)
                                                                    .setConnectionRequestTimeout(Timeout.of(connectTimeout))
@@ -452,6 +463,7 @@ public class GuardedHttpClient extends HttpClient {
           }
         }, timeout.toNanos(), TimeUnit.NANOSECONDS);
       }
+      SEND_STATE.set(state);
       response = client.executeOpen(null, upstream, null);
     } catch (IOException | RuntimeException e) {
       if (!state.compareAndSet(PENDING, DONE)) {
@@ -462,6 +474,7 @@ public class GuardedHttpClient extends HttpClient {
       }
       throw e;
     } finally {
+      SEND_STATE.remove();
       if (timer != null) {
         timer.cancel(false);
       }
@@ -494,6 +507,19 @@ public class GuardedHttpClient extends HttpClient {
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /**
+   * Opens the socket of a connection for the send the thread runs, as the
+   * connection manager does, but one that dials nothing once the send's
+   * deadline has run out.
+   *
+   * @param socksProxy the SOCKS proxy of the route, if any
+   * @return the socket, not connected yet
+   */
+  static Socket openSocket(Proxy socksProxy) {
+    AtomicInteger state = SEND_STATE.get();
+    return socksProxy == null ? new DeadlineSocket(state) : new DeadlineSocket(socksProxy, state);
   }
 
   /**
@@ -561,6 +587,57 @@ public class GuardedHttpClient extends HttpClient {
     } catch (ExecutionException | TimeoutException e) {
       throw new IOException("The request body could not be read", e);
     }
+  }
+
+  /**
+   * The pool builder whose connections open their sockets with
+   * {@link GuardedHttpClient#openSocket}.
+   */
+  private static final class DeadlinePoolBuilder extends PoolingHttpClientConnectionManagerBuilder {
+
+    @Override
+    protected HttpClientConnectionOperator createConnectionOperator(SchemePortResolver schemePortResolver,
+                                                                    DnsResolver dnsResolver,
+                                                                    TlsSocketStrategy tlsSocketStrategy) {
+      return new DefaultHttpClientConnectionOperator(GuardedHttpClient::openSocket,
+                                                     schemePortResolver,
+                                                     dnsResolver,
+                                                     RegistryBuilder.<TlsSocketStrategy> create()
+                                                                    .register(URIScheme.HTTPS.id, tlsSocketStrategy)
+                                                                    .build());
+    }
+
+  }
+
+  /**
+   * A socket that refuses to connect once the deadline of its send has run
+   * out. The connection manager binds the connection to the socket before it
+   * connects it, so a deadline that runs out later closes the socket through
+   * the cancelled connection; one that ran out before, during the name lookup
+   * or while another address of the host was dialled, is seen here.
+   */
+  private static final class DeadlineSocket extends Socket {
+
+    private final AtomicInteger state;
+
+    DeadlineSocket(AtomicInteger state) {
+      this.state = state;
+    }
+
+    DeadlineSocket(Proxy socksProxy, AtomicInteger state) {
+      super(socksProxy);
+      this.state = state;
+    }
+
+    @Override
+    public void connect(SocketAddress endpoint, int timeout) throws IOException {
+      if (state != null && state.get() == EXPIRED) {
+        close();
+        throw new InterruptedIOException("The request timed out before " + endpoint + " was dialled");
+      }
+      super.connect(endpoint, timeout);
+    }
+
   }
 
 }

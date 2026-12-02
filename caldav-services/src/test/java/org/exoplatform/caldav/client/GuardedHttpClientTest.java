@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,6 +33,7 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.net.http.HttpRequest;
@@ -400,6 +402,98 @@ class GuardedHttpClientTest {
     HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
     assertThrows(HttpTimeoutException.class, () -> client.send(request, BodyHandlers.discarding()));
     assertEquals(0, requests.get());
+  }
+
+  /**
+   * A name lookup that outlasts the request's deadline has its answer refused:
+   * the send is a timeout, and nothing is dialled once the deadline ran out.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aLookupThatOutlastsTheDeadlineDialsNothing() throws Exception {
+    CountDownLatch expired = new CountDownLatch(1);
+    ScheduledExecutorService deadlines = new ScheduledThreadPoolExecutor(1) {
+      @Override
+      public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+        return super.schedule(() -> {
+          command.run();
+          expired.countDown();
+        }, delay, unit);
+      }
+    };
+    HostResolver outlastingTheDeadline = name -> {
+      try {
+        expired.await(5, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      return addresses(127, 0, 0, 1);
+    };
+    try (ServerSocket listener = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+      client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), outlastingTheDeadline, deadlines);
+      HttpRequest request = HttpRequest.newBuilder(URI.create("http://example.org:" + listener.getLocalPort() + "/dav/"))
+                                       .method("PROPFIND", BodyPublishers.ofString("<body/>"))
+                                       .timeout(Duration.ofMillis(200))
+                                       .build();
+      assertThrows(HttpTimeoutException.class, () -> client.send(request, BodyHandlers.discarding()));
+      listener.setSoTimeout(500);
+      assertThrows(SocketTimeoutException.class, listener::accept, "a connection was opened after the deadline");
+    } finally {
+      deadlines.shutdownNow();
+    }
+  }
+
+  /**
+   * When the deadline runs out while one address of a host is dialled, the
+   * next address the host answers is not dialled: the first address is a
+   * server whose queue of connections is full, so dialling it hangs.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theNextAddressOfAHostIsNotDialledOnceTheDeadlineRanOut() throws Exception {
+    InetAddress hanging = InetAddress.getByName("127.0.0.1");
+    InetAddress next = InetAddress.getByName("127.0.0.2");
+    List<Socket> queued = new ArrayList<>();
+    try (ServerSocket full = new ServerSocket(0, 1, hanging); ServerSocket listener = listenOrSkip(next, full.getLocalPort())) {
+      fillTheQueueOrSkip(full, queued);
+      client = guarded(true, Set.of(), name -> new InetAddress[] { hanging, next });
+      HttpRequest request = HttpRequest.newBuilder(URI.create("http://example.org:" + full.getLocalPort() + "/dav/"))
+                                       .method("PROPFIND", BodyPublishers.ofString("<body/>"))
+                                       .timeout(Duration.ofMillis(300))
+                                       .build();
+      assertThrows(HttpTimeoutException.class, () -> client.send(request, BodyHandlers.discarding()));
+      listener.setSoTimeout(500);
+      assertThrows(SocketTimeoutException.class, listener::accept, "the next address was dialled after the deadline");
+    } finally {
+      for (Socket socket : queued) {
+        socket.close();
+      }
+    }
+  }
+
+  private static ServerSocket listenOrSkip(InetAddress address, int port) {
+    try {
+      return new ServerSocket(port, 5, address);
+    } catch (IOException e) {
+      assumeTrue(false, "no second loopback address to listen on here: " + e);
+      return null;
+    }
+  }
+
+  private static void fillTheQueueOrSkip(ServerSocket server, List<Socket> queued) throws IOException {
+    for (int i = 0; i < 20; i++) {
+      Socket socket = new Socket();
+      try {
+        socket.connect(server.getLocalSocketAddress(), 200);
+        queued.add(socket);
+      } catch (SocketTimeoutException e) {
+        socket.close();
+        return;
+      }
+    }
+    assumeTrue(false, "a full queue of connections does not make dialling hang here");
   }
 
   /**
