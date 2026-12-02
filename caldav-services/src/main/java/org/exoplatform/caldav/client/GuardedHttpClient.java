@@ -106,13 +106,13 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * ends then, and nothing is dialled after it: a name lookup in progress is not
  * interrupted, so the send returns once the lookup is done, without dialling
  * its answer, nor the next address of a host that answers several. Once the
- * headers are in, each read of the body waits at most the request timeout; only a {@code CalDavDeadline} bounds the whole
- * body.
+ * headers are in, each read of the body waits at most the request timeout;
+ * only a {@code CalDavDeadline} bounds the whole body.
  * <p>
  * Redirects are never followed, nothing is cached, and nothing is retried.
- * Only the calls the CalDAV
- * clients make are supported: a request with an in-memory body, answered with
- * any body handler; asynchronous sends run the synchronous one.
+ * Only the calls the CalDAV clients make are supported: a request with an
+ * in-memory body, answered with any body handler; asynchronous sends run the
+ * synchronous one.
  */
 public class GuardedHttpClient extends HttpClient {
 

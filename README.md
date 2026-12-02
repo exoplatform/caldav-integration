@@ -60,10 +60,10 @@ carrier-grade-NAT, multicast, broadcast, reserved (240.0.0.0/4), IETF-protocol
 (192.0.0.0/24) or benchmarking (198.18.0.0/15) address, an IPv6 unique-local or
 site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
 IPv4-compatible, NAT64 or 6to4) (every address the name answers with is
-judged, not the first); a URL carrying credentials, a fragment, or a port outside the
-allowed set; and a `{username}` placeholder sitting in the scheme or authority,
-where a substituted value could move the request to another host — after the
-authority it is fine, and that is where it belongs.
+judged, not the first); a URL carrying credentials, a fragment, or a port
+outside the allowed set; and a `{username}` placeholder sitting in the scheme
+or authority, where a substituted value could move the request to another host
+— after the authority it is fine, and that is where it belongs.
 
 **Declaration and connection.** The check above gives the administrator an
 early, readable refusal. The address of each connection to a declared server is
