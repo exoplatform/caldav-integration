@@ -38,8 +38,8 @@ class DeadlineSocket extends Socket {
     this.expired = expired;
   }
 
-  DeadlineSocket(Proxy socksProxy, BooleanSupplier expired) {
-    super(socksProxy);
+  DeadlineSocket(Proxy proxy, BooleanSupplier expired) {
+    super(proxy);
     this.expired = expired;
   }
 

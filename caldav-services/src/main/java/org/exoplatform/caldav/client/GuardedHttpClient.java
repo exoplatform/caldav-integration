@@ -98,7 +98,11 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * then resolves and dials the server, so the server's name is judged before
  * the request leaves, with the same exceptions, and a host they exempt is not
  * looked up; the proxy itself is dialled at the address the system lookup
- * gives.
+ * gives, directly. A SOCKS proxy the JVM's sockets are configured with
+ * ({@code socksProxyHost}, {@code socksNonProxyHosts}) carries the connections
+ * that go direct: it is given the address the guard judged, or, for a host
+ * the guard does not judge and that does not resolve here, its name, which a
+ * SOCKS 5 proxy resolves.
  * <p>
  * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
  * start of the send to the answer's headers: waiting for a pooled connection,
@@ -231,7 +235,7 @@ public class GuardedHttpClient extends HttpClient {
                                                                  .internalAddressesAllowed(allowPrivateAddresses)
                                                                  .resolver(hostResolver)
                                                                  .build());
-    DnsResolver resolver = new GuardedDnsResolver(guard, exemptHosts, hostResolver);
+    DnsResolver resolver = new GuardedDnsResolver(guard, allowPrivateAddresses, exemptHosts, hostResolver, this.proxySelector);
     this.client = HttpClients.custom()
                              .setRoutePlanner(new GuardedRoutePlanner(this.proxySelector,
                                                                       guard,
@@ -551,13 +555,19 @@ public class GuardedHttpClient extends HttpClient {
    * connection manager does, but one that dials nothing once the send's
    * deadline has run out.
    *
+   * The socket that dials the request's HTTP proxy connects directly, never
+   * through the JVM's SOCKS proxy.
+   *
    * @param socksProxy the SOCKS proxy of the route, if any
    * @return the socket, not connected yet
    */
   static Socket openSocket(Proxy socksProxy) {
     AtomicInteger state = SEND_STATE.get();
     BooleanSupplier expired = () -> state != null && state.get() == EXPIRED;
-    return socksProxy == null ? new DeadlineSocket(expired) : new DeadlineSocket(socksProxy, expired);
+    if (socksProxy != null) {
+      return new DeadlineSocket(socksProxy, expired);
+    }
+    return GuardedConnectionOperator.dialsHttpProxy() ? new DeadlineSocket(Proxy.NO_PROXY, expired) : new DeadlineSocket(expired);
   }
 
   /**

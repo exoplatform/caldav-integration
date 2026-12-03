@@ -18,7 +18,6 @@ package org.exoplatform.caldav.client;
 
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.SchemePortResolver;
-import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
 import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
@@ -27,7 +26,8 @@ import org.apache.hc.core5.http.config.RegistryBuilder;
 
 /**
  * The pool builder whose connections open their sockets with
- * {@link GuardedHttpClient#openSocket}, and otherwise connect as the default
+ * {@link GuardedHttpClient#openSocket} through a
+ * {@link GuardedConnectionOperator}, and otherwise connect as the default
  * builder's do, with the name resolver and the TLS strategy set on it.
  */
 class DeadlinePoolBuilder extends PoolingHttpClientConnectionManagerBuilder {
@@ -36,12 +36,12 @@ class DeadlinePoolBuilder extends PoolingHttpClientConnectionManagerBuilder {
   protected HttpClientConnectionOperator createConnectionOperator(SchemePortResolver schemePortResolver,
                                                                   DnsResolver dnsResolver,
                                                                   TlsSocketStrategy tlsSocketStrategy) {
-    return new DefaultHttpClientConnectionOperator(GuardedHttpClient::openSocket,
-                                                   schemePortResolver,
-                                                   dnsResolver,
-                                                   RegistryBuilder.<TlsSocketStrategy> create()
-                                                                  .register(URIScheme.HTTPS.id, tlsSocketStrategy)
-                                                                  .build());
+    return new GuardedConnectionOperator(GuardedHttpClient::openSocket,
+                                         schemePortResolver,
+                                         dnsResolver,
+                                         RegistryBuilder.<TlsSocketStrategy> create()
+                                                        .register(URIScheme.HTTPS.id, tlsSocketStrategy)
+                                                        .build());
   }
 
 }

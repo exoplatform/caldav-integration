@@ -727,6 +727,115 @@ class GuardedHttpClientTest {
   }
 
   /**
+   * A host the settings exempt that does not resolve here is named to the
+   * SOCKS proxy, which resolves it, so a name only the proxy resolves is
+   * reached; so is any such host when every address is allowed.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aHostTheGuardDoesNotJudgeIsNamedToTheSocksProxy() throws Exception {
+    try (Socks5Server socks = new Socks5Server()) {
+      useSocksProxy(socks);
+      client = new GuardedHttpClient(CONNECT_TIMEOUT,
+                                     false,
+                                     Set.of("calendar.intranet"),
+                                     GuardedHttpClientTest::refuse,
+                                     ProxySelector.getDefault());
+      assertEquals(207, client.send(request("PROPFIND", "http://calendar.intranet:4567/dav/"),
+                                    BodyHandlers.discarding()).statusCode());
+      assertEquals(0x03, socks.addressType.get());
+      assertArrayEquals("calendar.intranet".getBytes(StandardCharsets.US_ASCII), socks.address.get());
+      assertEquals(4567, socks.port.get());
+      client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), GuardedHttpClientTest::refuse, ProxySelector.getDefault());
+      assertEquals(207, client.send(request("PROPFIND", "http://agenda.intranet:4567/dav/"),
+                                    BodyHandlers.discarding()).statusCode());
+      assertArrayEquals("agenda.intranet".getBytes(StandardCharsets.US_ASCII), socks.address.get());
+    }
+  }
+
+  /**
+   * A host the settings exempt that resolves here is given to the SOCKS proxy
+   * by the address the lookup answered, as before: only a name the lookup
+   * cannot resolve is handed over.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anExemptHostThatResolvesHereIsGivenToTheSocksProxyByAddress() throws Exception {
+    try (Socks5Server socks = new Socks5Server()) {
+      useSocksProxy(socks);
+      client = new GuardedHttpClient(CONNECT_TIMEOUT,
+                                     false,
+                                     Set.of("calendar.intranet"),
+                                     name -> "calendar.intranet".equals(name) ? addresses(10, 1, 2, 3) : refuse(name),
+                                     ProxySelector.getDefault());
+      assertEquals(207, client.send(request("PROPFIND", "http://calendar.intranet:4567/dav/"),
+                                    BodyHandlers.discarding()).statusCode());
+      assertEquals(0x01, socks.addressType.get());
+      assertArrayEquals(new byte[] { 10, 1, 2, 3 }, socks.address.get());
+    }
+  }
+
+  /**
+   * A server name that only the SOCKS proxy resolves, and that the settings do
+   * not exempt, is refused before the proxy sees anything.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aServerNameOnlyTheSocksProxyResolvesIsRefusedUnlessExempt() throws Exception {
+    try (Socks5Server socks = new Socks5Server()) {
+      useSocksProxy(socks);
+      client = systemProxied(GuardedHttpClientTest::refuse);
+      HttpRequest request = request("PROPFIND", "http://calendar.intranet:4567/dav/");
+      IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+      assertInstanceOf(UnknownHostException.class, root(refused));
+      assertEquals(0, socks.accepted.get(), "the SOCKS proxy accepted no connection");
+    }
+  }
+
+  /**
+   * With an HTTP proxy and a SOCKS proxy both configured, the HTTP proxy is
+   * dialled directly, never through the SOCKS proxy. The JDK's default selector
+   * always leaves loopback out of SOCKS, so a selector that names the SOCKS
+   * proxy for every socket, loopback included, is installed as the default:
+   * the loopback HTTP proxy would reach SOCKS through it otherwise.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anHttpProxyIsDialledDirectlyWhenASocksProxyIsSet() throws Exception {
+    ProxySelector previous = ProxySelector.getDefault();
+    try (Socks5Server socks = new Socks5Server()) {
+      ProxySelector.setDefault(socksForEverySocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), port()),
+                                                   new InetSocketAddress(InetAddress.getLoopbackAddress(), socks.port())));
+      client = systemProxied(name -> "example.org".equals(name) ? addresses(93, 184, 215, 14) : refuse(name));
+      HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+      assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+      assertEquals(1, requests.get(), "the request reached the server through the HTTP proxy");
+      assertEquals(0, socks.accepted.get(), "the SOCKS proxy accepted no connection");
+    } finally {
+      ProxySelector.setDefault(previous);
+    }
+  }
+
+  private static ProxySelector socksForEverySocket(InetSocketAddress httpProxy, InetSocketAddress socksProxy) {
+    return new ProxySelector() {
+      @Override
+      public List<Proxy> select(URI uri) {
+        return List.of("socket".equals(uri.getScheme()) ? new Proxy(Proxy.Type.SOCKS, socksProxy)
+                                                         : new Proxy(Proxy.Type.HTTP, httpProxy));
+      }
+
+      @Override
+      public void connectFailed(URI uri, SocketAddress address, IOException e) {
+        // nothing to remember
+      }
+    };
+  }
+
+  /**
    * The HTTP proxy the JVM is configured with carries the request once the
    * server name is judged.
    *
@@ -767,6 +876,8 @@ class GuardedHttpClientTest {
     HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
     IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
     assertInstanceOf(RefusedAddressException.class, root(refused));
+    assertFalse(refused.getMessage().contains("The CalDAV server example.org points at"),
+                "refused at connection, not by the proxy route's check: " + refused.getMessage());
     assertEquals(0, requests.get(), "the proxy was not used and nothing was dialled");
   }
 

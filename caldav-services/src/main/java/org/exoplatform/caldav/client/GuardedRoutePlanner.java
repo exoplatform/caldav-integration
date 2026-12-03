@@ -38,9 +38,16 @@ import io.meeds.commons.http.SafeAddressGuard;
  * the proxy resolves needs: then it is not looked up), and the proxy,
  * which an administrator configured, is dialled at the address the system
  * lookup gives. A direct connection is judged by the resolver of the
- * connection manager.
+ * connection manager. The proxy chosen is recorded in the request's context,
+ * so that the socket dialling it connects directly.
  */
 final class GuardedRoutePlanner extends SystemDefaultRoutePlanner {
+
+  /**
+   * The context attribute holding the HTTP proxy chosen for the request,
+   * absent for a direct route.
+   */
+  static final String            PROXY_ATTRIBUTE = GuardedRoutePlanner.class.getName() + ".proxy";
 
   private final SafeAddressGuard guard;
 
@@ -64,6 +71,18 @@ final class GuardedRoutePlanner extends SystemDefaultRoutePlanner {
 
   @Override
   protected HttpHost determineProxy(HttpHost target, HttpContext context) throws HttpException {
+    HttpHost proxy = judgedProxy(target, context);
+    if (context != null) {
+      if (proxy == null) {
+        context.removeAttribute(PROXY_ATTRIBUTE);
+      } else {
+        context.setAttribute(PROXY_ATTRIBUTE, proxy);
+      }
+    }
+    return proxy;
+  }
+
+  private HttpHost judgedProxy(HttpHost target, HttpContext context) throws HttpException {
     HttpHost proxy = super.determineProxy(target, context);
     if (proxy == null) {
       return null;
