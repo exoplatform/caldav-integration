@@ -16,6 +16,7 @@
  */
 package org.exoplatform.caldav.client;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -44,7 +45,10 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -56,6 +60,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.exoplatform.caldav.service.CaldavRelayService;
 
@@ -86,6 +91,8 @@ class GuardedHttpClientTest {
   private List<String>          received;
 
   private GuardedHttpClient     client;
+
+  private final Map<String, String> properties = new HashMap<>();
 
   /**
    * A loopback server counting the requests that reach it.
@@ -128,6 +135,21 @@ class GuardedHttpClientTest {
     if (client != null) {
       client.close();
     }
+  }
+
+  /**
+   * Restores the system properties a test set.
+   */
+  @AfterEach
+  void restoreProperties() {
+    properties.forEach((key, value) -> {
+      if (value == null) {
+        System.clearProperty(key);
+      } else {
+        System.setProperty(key, value);
+      }
+    });
+    properties.clear();
   }
 
   /**
@@ -643,6 +665,226 @@ class GuardedHttpClientTest {
     client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), proxyOnly(), proxySelector());
     assertEquals(207, client.send(request("PROPFIND", "http://0177.0.0.1:" + port() + "/dav/"),
                                   BodyHandlers.discarding()).statusCode());
+  }
+
+  /**
+   * The SOCKS proxy the JVM is configured with is dialled for a direct route,
+   * and the server is named to it by the address the guard judged, never by
+   * its name.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aSocksProxySettingIsGivenTheAddressTheGuardJudged() throws Exception {
+    try (Socks5Server socks = new Socks5Server()) {
+      useSocksProxy(socks);
+      client = systemProxied(name -> "example.org".equals(name) ? addresses(93, 184, 215, 14) : refuse(name));
+      HttpRequest request = request("PROPFIND", "http://example.org:4567/dav/");
+      assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+      assertEquals(1, socks.connects.get());
+      assertEquals(0x01, socks.addressType.get());
+      assertArrayEquals(new byte[] { 93, (byte) 184, (byte) 215, 14 }, socks.address.get());
+      assertEquals(4567, socks.port.get());
+    }
+  }
+
+  /**
+   * The same for an IPv6 address.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aSocksProxySettingIsGivenTheIpv6AddressTheGuardJudged() throws Exception {
+    byte[] expected = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946").getAddress();
+    try (Socks5Server socks = new Socks5Server()) {
+      useSocksProxy(socks);
+      client = systemProxied(name -> "example.org".equals(name) ? new InetAddress[] { InetAddress.getByAddress(expected) }
+                                                               : refuse(name));
+      HttpRequest request = request("PROPFIND", "http://example.org:4567/dav/");
+      assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+      assertEquals(0x04, socks.addressType.get());
+      assertArrayEquals(expected, socks.address.get());
+      assertEquals(4567, socks.port.get());
+    }
+  }
+
+  /**
+   * A server name that answers an internal address is refused with a SOCKS
+   * proxy configured, and the proxy accepts no connection.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aServerNameAnsweringAnInternalAddressIsRefusedBeforeASocksProxy() throws Exception {
+    try (Socks5Server socks = new Socks5Server()) {
+      useSocksProxy(socks);
+      client = systemProxied(name -> addresses(10, 0, 0, 5));
+      HttpRequest request = request("PROPFIND", "http://example.org:4567/dav/");
+      IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+      assertInstanceOf(RefusedAddressException.class, root(refused));
+      assertEquals(0, socks.accepted.get(), "the SOCKS proxy accepted no connection");
+    }
+  }
+
+  /**
+   * The HTTP proxy the JVM is configured with carries the request once the
+   * server name is judged.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void anHttpProxySettingCarriesTheRequestOnceTheServerNameIsJudged() throws Exception {
+    useHttpProxy();
+    client = systemProxied(name -> "example.org".equals(name) ? addresses(93, 184, 215, 14) : addresses(127, 0, 0, 1));
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
+    assertEquals(1, requests.get(), "the request reached the server through the proxy");
+  }
+
+  /**
+   * With an HTTP proxy configured, a server name that answers an internal
+   * address is refused before the proxy sees anything.
+   */
+  @Test
+  void aServerNameAnsweringAnInternalAddressIsRefusedBeforeAnHttpProxySetting() {
+    useHttpProxy();
+    client = systemProxied(name -> "example.org".equals(name) ? addresses(10, 0, 0, 5) : addresses(127, 0, 0, 1));
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertTrue(refused.getMessage().contains("points at an address the platform may not reach"), refused.getMessage());
+    assertEquals(0, requests.get(), "nothing reached the proxy");
+  }
+
+  /**
+   * A host the JVM's non-proxy list names goes direct, and the direct route is
+   * judged at connection.
+   */
+  @Test
+  void aHostTheNonProxyHostsSettingNamesIsJudgedAtConnection() {
+    useHttpProxy();
+    setProperty("http.nonProxyHosts", "example.org");
+    client = systemProxied(name -> "example.org".equals(name) ? addresses(10, 0, 0, 5) : addresses(127, 0, 0, 1));
+    HttpRequest request = request("PROPFIND", "http://example.org:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertInstanceOf(RefusedAddressException.class, root(refused));
+    assertEquals(0, requests.get(), "the proxy was not used and nothing was dialled");
+  }
+
+  private void useHttpProxy() {
+    setProperty("http.proxyHost", "127.0.0.1");
+    setProperty("http.proxyPort", String.valueOf(port()));
+  }
+
+  private void useSocksProxy(Socks5Server socks) {
+    setProperty("socksProxyHost", "127.0.0.1");
+    setProperty("socksProxyPort", String.valueOf(socks.port()));
+  }
+
+  private void setProperty(String key, String value) {
+    properties.putIfAbsent(key, System.getProperty(key));
+    System.setProperty(key, value);
+  }
+
+  private static InetAddress[] refuse(String name) throws UnknownHostException {
+    throw new UnknownHostException(name);
+  }
+
+  private GuardedHttpClient systemProxied(HostResolver resolver) {
+    return new GuardedHttpClient(CONNECT_TIMEOUT, false, Set.of(), resolver, ProxySelector.getDefault());
+  }
+
+  /**
+   * A SOCKS5 server on loopback that takes the no-authentication method,
+   * records what the CONNECT names, accepts it and then answers the request as
+   * a CalDAV server.
+   */
+  private static final class Socks5Server implements AutoCloseable {
+
+    private final ServerSocket             listener    = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+
+    private final AtomicInteger            accepted    = new AtomicInteger();
+
+    private final AtomicInteger            connects    = new AtomicInteger();
+
+    private final AtomicInteger            addressType = new AtomicInteger(-1);
+
+    private final AtomicInteger            port        = new AtomicInteger(-1);
+
+    private final AtomicReference<byte[]>  address     = new AtomicReference<>();
+
+    Socks5Server() throws IOException {
+      Thread acceptor = new Thread(this::serve, "test-socks5");
+      acceptor.setDaemon(true);
+      acceptor.start();
+    }
+
+    int port() {
+      return listener.getLocalPort();
+    }
+
+    private void serve() {
+      while (!listener.isClosed()) {
+        try {
+          Socket socket = listener.accept();
+          accepted.incrementAndGet();
+          Thread handler = new Thread(() -> handle(socket), "test-socks5-connection");
+          handler.setDaemon(true);
+          handler.start();
+        } catch (IOException e) {
+          return;
+        }
+      }
+    }
+
+    private void handle(Socket socket) {
+      try (socket) {
+        InputStream in = socket.getInputStream();
+        OutputStream out = socket.getOutputStream();
+        in.read();
+        in.readNBytes(in.read());
+        out.write(new byte[] { 5, 0 });
+        in.readNBytes(3);
+        int type = in.read();
+        byte[] host = in.readNBytes(switch (type) {
+          case 0x01 -> 4;
+          case 0x04 -> 16;
+          default -> in.read();
+        });
+        int targetPort = (in.read() << 8) | in.read();
+        addressType.set(type);
+        address.set(host);
+        port.set(targetPort);
+        connects.incrementAndGet();
+        out.write(new byte[] { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 });
+        out.flush();
+        answerAsCalDavServer(in, out);
+      } catch (IOException e) {
+        // the client went away
+      }
+    }
+
+    private static void answerAsCalDavServer(InputStream in, OutputStream out) throws IOException {
+      StringBuilder head = new StringBuilder();
+      while (!head.toString().endsWith("\r\n\r\n")) {
+        int next = in.read();
+        if (next < 0) {
+          return;
+        }
+        head.append((char) next);
+      }
+      for (String line : head.toString().split("\r\n")) {
+        if (line.toLowerCase(Locale.ROOT).startsWith("content-length:")) {
+          in.readNBytes(Integer.parseInt(line.substring(line.indexOf(':') + 1).trim()));
+        }
+      }
+      out.write("HTTP/1.1 207 Multi-Status\r\nContent-Length: 6\r\nConnection: close\r\n\r\nanswer".getBytes(StandardCharsets.UTF_8));
+      out.flush();
+    }
+
+    @Override
+    public void close() throws IOException {
+      listener.close();
+    }
   }
 
   private static HostResolver proxyOnly() {
