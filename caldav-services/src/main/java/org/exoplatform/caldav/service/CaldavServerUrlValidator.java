@@ -345,8 +345,8 @@ public class CaldavServerUrlValidator {
    * <p>
    * A numeric host written in another form than a canonical dotted quad
    * ({@code 0177.0.0.1}, {@code 2130706433}) is refused before any lookup: the
-   * JVM and a proxy do not read it alike, so the address judged would not be
-   * the one dialled.
+   * JVM and a proxy may not read it alike, so the address judged may not be the
+   * one dialled.
    *
    * <p>
    * A host the deployment listed in {@code allowedHosts} skips this check

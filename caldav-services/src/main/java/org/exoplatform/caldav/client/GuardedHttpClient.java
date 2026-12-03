@@ -325,7 +325,7 @@ public class GuardedHttpClient extends HttpClient {
    * canonical dotted quad: made only of decimal digits, dots and hex numbers
    * written {@code 0x...}, and not exactly four decimal numbers from 0 to 255,
    * without leading zeros. The JVM and a proxy may not read such a host alike,
-   * so the address judged here would not be the one dialled. A name, an IPv6
+   * so the address judged here may not be the one dialled. A name, an IPv6
    * literal and a canonical dotted quad are not concerned.
    *
    * @param host the host, in any spelling {@link #normalizeHost} accepts

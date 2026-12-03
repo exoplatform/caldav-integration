@@ -61,7 +61,7 @@ carrier-grade-NAT, multicast, broadcast, reserved (240.0.0.0/4), IETF-protocol
 site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
 IPv4-compatible, NAT64 or 6to4) (every address the name answers with is
 judged, not the first); a numeric host written in another form than four
-decimal numbers from 0 to 255, without leading zeros (`0177.0.0.1`, `127.1`,
+decimal numbers from 0 to 255, without leading zeros (`0177.0.0.1`,
 `2130706433`), which the platform and a proxy may read as different
 addresses; a URL carrying credentials, a fragment, or a port outside the
 allowed set; and a `{username}` placeholder sitting in the scheme or
@@ -69,12 +69,12 @@ authority, where a substituted value could move the request to another host
 — after the authority it is fine, and that is where it belongs.
 
 **Declaration and connection.** The check above gives the administrator an
-early, readable refusal. The address of each connection to a declared server is
-judged again when it is dialled, with the same ranges and the same two
-settings (`allowPrivateAddresses`, `allowedHosts`), by the same transport class
-in the add-on's sync, discovery and relay requests, and in any `HttpCalDavClient`
-an add-on builds for itself. An add-on's own HTTP client (a REST client of its own, for
-example) is not covered.
+early, readable refusal. The address of each connection to a declared server
+is judged again when it is dialled, with the same ranges and the same two
+settings (`allowPrivateAddresses`, `allowedHosts`), by the same transport
+class in the add-on's sync, discovery and relay requests, and in any
+`HttpCalDavClient` an add-on builds for itself. An add-on's own HTTP client (a
+REST client of its own, for example) is not covered.
 
 A proxy set for the JVM (`http.proxyHost`, `https.proxyHost`,
 `http.nonProxyHosts`) is used. The proxy then resolves and dials the server, so
