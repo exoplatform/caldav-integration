@@ -126,7 +126,8 @@ class GuardedHttpClientTest {
   }
 
   /**
-   * Stops the server and the client.
+   * Stops the server and the client, then restores the system properties a
+   * test set.
    */
   @AfterEach
   void tearDown() {
@@ -135,13 +136,10 @@ class GuardedHttpClientTest {
     if (client != null) {
       client.close();
     }
+    restoreProperties();
   }
 
-  /**
-   * Restores the system properties a test set.
-   */
-  @AfterEach
-  void restoreProperties() {
+  private void restoreProperties() {
     properties.forEach((key, value) -> {
       if (value == null) {
         System.clearProperty(key);
