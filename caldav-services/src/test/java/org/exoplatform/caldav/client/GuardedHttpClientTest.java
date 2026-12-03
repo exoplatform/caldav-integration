@@ -892,7 +892,9 @@ class GuardedHttpClientTest {
   }
 
   private void setProperty(String key, String value) {
-    properties.putIfAbsent(key, System.getProperty(key));
+    if (!properties.containsKey(key)) {
+      properties.put(key, System.getProperty(key));
+    }
     System.setProperty(key, value);
   }
 

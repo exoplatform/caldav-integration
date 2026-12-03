@@ -62,10 +62,10 @@ site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
 IPv4-compatible, NAT64 or 6to4) (every address the name answers with is
 judged, not the first); a numeric host written in another form than four
 decimal numbers from 0 to 255, without leading zeros (`0177.0.0.1`, `127.1`,
-`2130706433`), which the platform and a proxy may read as different addresses;
-a URL carrying credentials, a fragment, or a port
-outside the allowed set; and a `{username}` placeholder sitting in the scheme
-or authority, where a substituted value could move the request to another host
+`2130706433`), which the platform and a proxy may read as different
+addresses; a URL carrying credentials, a fragment, or a port outside the
+allowed set; and a `{username}` placeholder sitting in the scheme or
+authority, where a substituted value could move the request to another host
 — after the authority it is fine, and that is where it belongs.
 
 **Declaration and connection.** The check above gives the administrator an
@@ -101,9 +101,10 @@ Tuning properties (defaults in parentheses):
   is ignored, so a typo narrows what is allowed and never widens it.
 - `exo.agenda.caldav.server.allowedHosts` (empty) — comma-separated hosts
   exempted from the private-address block, and from the refusal of a numeric
-  host in another form than four decimal numbers. The narrow opt-out, for the
-  deployment whose CalDAV server genuinely is internal. Prefer it over the
-  switch below: it names the one server you mean.
+  host in another form than four decimal numbers from 0 to 255, without
+  leading zeros. The narrow opt-out, for the deployment whose CalDAV server
+  genuinely is internal. Prefer it over the switch below: it names the one
+  server you mean.
 - `exo.agenda.caldav.server.allowPrivateAddresses` (`false`) — whether ANY
   address the check refuses may be declared and dialled. The blunt
   instrument; leave it false unless the internal server's address cannot be

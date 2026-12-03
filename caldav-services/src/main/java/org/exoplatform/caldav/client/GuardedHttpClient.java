@@ -324,11 +324,9 @@ public class GuardedHttpClient extends HttpClient {
    * Whether a host is a numeric address written in another form than a
    * canonical dotted quad: made only of decimal digits, dots and hex numbers
    * written {@code 0x...}, and not exactly four decimal numbers from 0 to 255,
-   * without leading zeros. The JVM and a proxy do not read such a host alike, so
-   * {@code 0177.0.0.1} is the public 177.0.0.1 to the JVM and the loopback
-   * 127.0.0.1 to a proxy that reads a leading zero as octal: the address
-   * judged here would not be the one dialled. A name, an IPv6 literal and a
-   * canonical dotted quad are not concerned.
+   * without leading zeros. The JVM and a proxy may not read such a host alike,
+   * so the address judged here would not be the one dialled. A name, an IPv6
+   * literal and a canonical dotted quad are not concerned.
    *
    * @param host the host, in any spelling {@link #normalizeHost} accepts
    * @return true for a numeric host that is not a canonical dotted quad
