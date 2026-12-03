@@ -66,6 +66,16 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <groupId>io.meeds.commons</groupId>
+      <artifactId>commons-component-common</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.httpcomponents.client5</groupId>
+      <artifactId>httpclient5</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
       <groupId>org.exoplatform.commons-exo</groupId>
       <artifactId>exo.core.component.connector.credentials</artifactId>
       <scope>provided</scope>

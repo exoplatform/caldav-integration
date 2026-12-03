@@ -40,6 +40,7 @@ import static org.mockito.Mockito.lenient;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
@@ -50,6 +51,11 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import jakarta.annotation.PreDestroy;
+
+import com.sun.net.httpserver.HttpServer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,6 +68,7 @@ import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.agenda.model.RemoteProvider;
 import org.exoplatform.agenda.service.AgendaRemoteEventService;
@@ -1424,4 +1431,121 @@ public class CaldavRelayServiceTest {
     verify(agendaUserSettingsService, never()).removeUserConnector(anyString(), anyLong());
     verify(caldavConnectorService).createProviderBackedSetting(any(), eq(IDENTITY_ID));
   }
+
+  /**
+   * A relayed request is judged at connection by the transport the service is
+   * built with: a registered server whose address is internal is answered as
+   * an unreachable one, and nothing reaches the host behind it.
+   *
+   * @throws Exception when the loopback server cannot start
+   */
+  @Test
+  public void shouldAnswerBadGatewayWithoutConnectingToAnInternalAddress() throws Exception {
+    givenConnectedUser(SERVER_ID);
+    AtomicInteger reached = new AtomicInteger();
+
+    CaldavRelayedResponse response = relayToLoopback(new CaldavServerUrlValidator("https", "80,443", "", false), reached);
+
+    assertEquals(502, response.getStatus());
+    assertEquals("caldav.error.connection", response.getHeaders().get(CaldavRelayService.RELAY_CODE_HEADER));
+    assertEquals(0, reached.get(), "the internal host was not connected to");
+  }
+
+  /**
+   * The transport the service is built with lets through a host the
+   * declaration check exempts: the deployment's {@code allowedHosts} reaches
+   * the relay.
+   *
+   * @throws Exception when the loopback server cannot start
+   */
+  @Test
+  public void shouldRelayToAnInternalHostTheDeclarationCheckExempts() throws Exception {
+    givenConnectedUser(SERVER_ID);
+    AtomicInteger reached = new AtomicInteger();
+
+    CaldavRelayedResponse response = relayToLoopback(new CaldavServerUrlValidator("https", "80,443", "127.0.0.1", false), reached);
+
+    assertEquals(207, response.getStatus());
+    assertEquals(1, reached.get());
+  }
+
+  /**
+   * Spring closes the service when the context stops; without the annotation
+   * the transport's pooled connections and threads would stay alive.
+   *
+   * @throws Exception never
+   */
+  @Test
+  public void shouldBeClosedWhenTheContextStops() throws Exception {
+    assertTrue(CaldavRelayService.class.getMethod("close").isAnnotationPresent(PreDestroy.class));
+  }
+
+  /**
+   * After the service is shut down a relayed request is answered as an
+   * unreachable server is, and no new transport is built for it.
+   */
+  @Test
+  public void shouldAnswerBadGatewayAfterTheServiceIsShutDown() throws Exception {
+    givenConnectedUser(SERVER_ID);
+    AtomicInteger reached = new AtomicInteger();
+    HttpServer open = startLoopback(reached);
+    CaldavRelayService built = relayTo(open, new CaldavServerUrlValidator("https", "80,443", "", true));
+    try {
+      assertEquals(207, built.relay(relayRequest("PROPFIND", "/dav/cal/john/", Map.of())).getStatus());
+      assertEquals(1, reached.get());
+      built.close();
+      CaldavRelayedResponse response = built.relay(relayRequest("PROPFIND", "/dav/cal/john/", Map.of()));
+
+      assertEquals(502, response.getStatus());
+      assertEquals("caldav.error.connection", response.getHeaders().get(CaldavRelayService.RELAY_CODE_HEADER));
+      assertEquals(1, reached.get(), "nothing was sent after the shutdown");
+    } finally {
+      built.close();
+      open.stop(0);
+    }
+  }
+
+  private CaldavRelayedResponse relayToLoopback(CaldavServerUrlValidator validator, AtomicInteger reached) throws Exception {
+    HttpServer internal = startLoopback(reached);
+    CaldavRelayService built = relayTo(internal, validator);
+    try {
+      return built.relay(relayRequest("PROPFIND", "/dav/cal/john/", Map.of()));
+    } finally {
+      built.close();
+      internal.stop(0);
+    }
+  }
+
+  private static HttpServer startLoopback(AtomicInteger reached) throws IOException {
+    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext("/", exchange -> {
+      reached.incrementAndGet();
+      exchange.sendResponseHeaders(207, -1);
+      exchange.close();
+    });
+    server.start();
+    return server;
+  }
+
+  /**
+   * A service built with its own transport and the given validator, whose
+   * other collaborators are this test's, relaying to the given server.
+   */
+  private CaldavRelayService relayTo(HttpServer server, CaldavServerUrlValidator validator) throws Exception {
+    CaldavServer row = new CaldavServer(SERVER_ID, "agenda.caldavCalendar." + SERVER_ID, "Server " + SERVER_ID, null,
+                                        "http://127.0.0.1:" + server.getAddress().getPort() + "/dav/cal/{username}/", true,
+                                        null, null, null, null, true, null, null, null, null, null,
+                                        MirrorTargetKind.DEDICATED_CALENDAR, PROVIDER, null, null);
+    when(caldavServerService.getServerById(SERVER_ID)).thenReturn(row);
+    when(caldavServerService.resolveServer(SERVER_ID)).thenReturn(row);
+    CaldavRelayService built = new CaldavRelayService();
+    ReflectionTestUtils.setField(built, "caldavServerUrlValidator", validator);
+    for (String field : List.of("caldavServerService", "caldavConnectorStorage", "identityManager", "caldavCredentialsResolver",
+                                "caldavConnectorService", "agendaUserSettingsService", "agendaRemoteEventService",
+                                "caldavManagedModeService")) {
+      ReflectionTestUtils.setField(built, field, ReflectionTestUtils.getField(caldavRelayService, field));
+    }
+    return built;
+  }
+
 }

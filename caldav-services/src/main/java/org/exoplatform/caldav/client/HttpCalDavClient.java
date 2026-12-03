@@ -33,6 +33,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,7 +49,11 @@ import javax.xml.parsers.ParserConfigurationException;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
+import jakarta.annotation.PreDestroy;
+
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.convert.ConversionException;
+import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -59,6 +64,7 @@ import org.exoplatform.caldav.model.CaldavServer;
 import org.exoplatform.caldav.model.CalendarSync;
 import org.exoplatform.caldav.model.CalendarSyncStatus;
 import org.exoplatform.caldav.model.SyncOrigin;
+import org.exoplatform.caldav.service.CaldavServerUrlValidator;
 import org.exoplatform.caldav.provider.CaldavCredentialsResolver;
 import org.exoplatform.services.connector.credentials.PersonalCredentialsProvider;
 import org.exoplatform.caldav.service.CaldavPushService;
@@ -94,6 +100,9 @@ import org.exoplatform.services.log.Log;
  */
 @Component
 public class HttpCalDavClient implements CalDavClient {
+
+  /** Deployment property: the hosts exempted from the address check (the declaration check's own setting). */
+  static final String                 ALLOWED_HOSTS_PROPERTY    = "exo.agenda.caldav.server.allowedHosts";
 
   private static final Log            LOG                       = ExoLogger.getLogger(HttpCalDavClient.class);
 
@@ -136,6 +145,9 @@ public class HttpCalDavClient implements CalDavClient {
 
   /** Request header carrying the Basic credentials of the calendar account. */
   private static final String         AUTHORIZATION_HEADER      = "Authorization";
+
+  /** Deployment property: whether any private address may be dialled (the declaration check's own setting). */
+  private static final String         ALLOW_PRIVATE_PROPERTY    = "exo.agenda.caldav.server.allowPrivateAddresses";
 
   /** Deployment property naming the connect timeout, in seconds. */
   private static final String         CONNECT_TIMEOUT_PROPERTY  = "exo.agenda.caldav.client.connectTimeoutSeconds";
@@ -260,19 +272,54 @@ public class HttpCalDavClient implements CalDavClient {
    * The client Spring builds. Redirects are NEVER followed: the target host
    * comes from the registry, and a compromised or misconfigured registered
    * server must not be able to bounce credentialed requests anywhere else.
+   * Every connection is made by the {@link GuardedHttpClient}, which judges the
+   * address it dials and refuses an internal one.
    *
    * @param caldavServerService the registry every endpoint is resolved from
    * @param caldavCredentialsResolver the addon's seam onto the shared
    *          credentials contract — this client resolves, it never assembles
+   * @param caldavServerUrlValidator the declaration check, whose address
+   *          settings the transport applies to every connection
    */
   @Autowired
-  public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
-    this(HttpClient.newBuilder()
-                   .connectTimeout(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)))
-                   .followRedirects(HttpClient.Redirect.NEVER)
-                   .build(),
+  public HttpCalDavClient(CaldavServerService caldavServerService,
+                          CaldavCredentialsResolver caldavCredentialsResolver,
+                          CaldavServerUrlValidator caldavServerUrlValidator) {
+    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
+                                             caldavServerUrlValidator.isAllowPrivateAddresses(),
+                                             caldavServerUrlValidator.getAllowedHosts()),
          caldavServerService,
          caldavCredentialsResolver);
+  }
+
+  /**
+   * The client another add-on builds for itself: the declaration check is a
+   * Spring component the bridge does not export, so the two address settings
+   * ({@code exo.agenda.caldav.server.allowPrivateAddresses} and
+   * {@code allowedHosts}) are read from the system properties the kernel
+   * exports, the same values the check reads. Every connection is made by the
+   * {@link GuardedHttpClient}, which judges the address each connection dials
+   * and refuses an internal one, unless these two settings exempt it. The
+   * caller closes the client with {@link #close()}; the inferred destroy method
+   * of a {@code @Bean} does.
+   *
+   * @param caldavServerService the registry every endpoint is resolved from
+   * @param caldavCredentialsResolver the credentials seam
+   */
+  public HttpCalDavClient(CaldavServerService caldavServerService, CaldavCredentialsResolver caldavCredentialsResolver) {
+    this(GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY, DEFAULT_CONNECT_TIMEOUT)),
+                                             booleanProperty(ALLOW_PRIVATE_PROPERTY),
+                                             Arrays.asList(StringUtils.split(System.getProperty(ALLOWED_HOSTS_PROPERTY, ""), ','))),
+         caldavServerService,
+         caldavCredentialsResolver);
+  }
+
+  /**
+   * Releases the connections and the threads of the transport.
+   */
+  @PreDestroy
+  public void close() {
+    httpClient.close();
   }
 
   /**
@@ -1679,6 +1726,27 @@ public class HttpCalDavClient implements CalDavClient {
   private Duration requestTimeout() {
     return CalDavDeadline.bound(Duration.ofSeconds(intProperty(REQUEST_TIMEOUT_PROPERTY, DEFAULT_REQUEST_TIMEOUT)),
                                 "a request to the calendar server");
+  }
+
+  /**
+   * A boolean deployment property, read as Spring reads the same setting for
+   * the declaration check ({@code true}, {@code on}, {@code yes} or {@code 1},
+   * trimmed); false when unset or unreadable.
+   *
+   * @param name property name
+   * @return the configured value
+   */
+  private static boolean booleanProperty(String name) {
+    String value = System.getProperty(name);
+    if (StringUtils.isBlank(value)) {
+      return false;
+    }
+    try {
+      return Boolean.TRUE.equals(DefaultConversionService.getSharedInstance().convert(value, Boolean.class));
+    } catch (ConversionException e) {
+      LOG.warn("The setting {} is not a boolean ({}), read as false", name, value);
+      return false;
+    }
   }
 
   /**

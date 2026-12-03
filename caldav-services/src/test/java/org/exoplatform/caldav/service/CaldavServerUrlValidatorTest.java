@@ -27,6 +27,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -77,6 +78,10 @@ public class CaldavServerUrlValidatorTest {
     DNS.put("255.255.255.255", addresses("255.255.255.255"));
     DNS.put("203.0.113.10", addresses("203.0.113.10"));
     DNS.put("::1", addresses("::1"));
+    // the ranges beyond the common ones, which the connection guard refuses too
+    for (String literal : new String[] { "192.0.0.1", "198.18.0.1", "240.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::" }) {
+      DNS.put(literal, addresses(literal));
+    }
     DNS.put("2001:db8::1", addresses("2001:db8::1"));
     // ::ffff:127.0.0.1 kept as a REAL Inet6Address rather than the Inet4Address
     // the JDK silently folds it into, because that fold is what would otherwise
@@ -233,16 +238,70 @@ public class CaldavServerUrlValidatorTest {
   }
 
   /**
-   * Loopback is refused however it is spelled: by name, by dotted quad, by the
-   * packed-decimal and octal forms a resolver still accepts, by IPv6, and by
-   * the IPv4-mapped IPv6 form whose {@code isLoopbackAddress} answers false.
+   * Loopback is refused however it is spelled: by name, by dotted quad, by
+   * IPv6, and by the IPv4-mapped IPv6 form whose {@code isLoopbackAddress}
+   * answers false. The packed-decimal and octal forms a resolver still accepts
+   * are refused as numeric hosts that are not canonical dotted quads.
    */
   @Test
   public void shouldRefuseLoopbackHoweverItIsSpelled() {
-    String[] hosts = { "localhost", "127.0.0.1", "2130706433", "0177.0.0.1", "[::1]", "[::ffff:127.0.0.1]" };
+    String[] hosts = { "localhost", "127.0.0.1", "[::1]", "[::ffff:127.0.0.1]" };
     for (String host : hosts) {
       assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
     }
+    for (String host : new String[] { "2130706433", "0177.0.0.1" }) {
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.NON_CANONICAL_ADDRESS_MESSAGE);
+    }
+  }
+
+  /**
+   * A numeric host written in another form than a canonical dotted quad is
+   * refused before any lookup, whatever the table would answer for it: the
+   * hosts below are absent from the table, which would make them unresolvable
+   * if they were looked up.
+   */
+  @Test
+  public void shouldRefuseANumericHostThatIsNotACanonicalDottedQuadBeforeAnyLookup() {
+    for (String host : new String[] { "127.000.0.1", "127.0.0.01", "2130706434" }) {
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.NON_CANONICAL_ADDRESS_MESSAGE);
+    }
+  }
+
+  /**
+   * The refusal of a non-canonical numeric host has the scope of the address
+   * check: an allowed host, or every address allowed, is not refused for it.
+   */
+  @Test
+  public void shouldNotRefuseANonCanonicalNumericHostWhereTheAddressCheckIsOff() {
+    CaldavServerUrlValidator namedHost = validator("https", "80,443", "127.000.0.1", false);
+    assertDoesNotThrow(() -> namedHost.validate("https://127.000.0.1/dav/"));
+    CaldavServerUrlValidator anyPrivate = validator("https", "80,443", "", true);
+    assertDoesNotThrow(() -> anyPrivate.validate("https://127.000.0.1/dav/"));
+  }
+
+  /**
+   * The declaration check refuses the same set the connection check does,
+   * including the ranges beyond the common ones: IETF protocol assignments,
+   * benchmarking, reserved, and NAT64 and 6to4 carrying a blocked IPv4.
+   */
+  @Test
+  public void shouldRefuseTheRangesTheConnectionGuardRefuses() {
+    String[] hosts = { "192.0.0.1", "198.18.0.1", "240.0.0.1", "[64:ff9b::7f00:1]", "[2002:7f00:1::]" };
+    for (String host : hosts) {
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
+    }
+  }
+
+  /**
+   * The exemption list is normalised as the connection check normalises it:
+   * brackets of an IPv6 literal stripped, case folded, an internationalised
+   * name in its ASCII form.
+   */
+  @Test
+  public void shouldNormaliseTheExemptedHosts() {
+    CaldavServerUrlValidator exempted = new CaldavServerUrlValidator("https", "80,443", " [FD00::10] , Example.ORG,b\u00fccher.example",
+                                                                     false, host -> new InetAddress[0]);
+    assertEquals(Set.of("fd00::10", "example.org", "xn--bcher-kva.example"), exempted.getAllowedHosts());
   }
 
   /**

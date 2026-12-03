@@ -1129,6 +1129,7 @@ public class CaldavInvitationLandingServiceTest {
    */
   @Test
   public void aLandingAgainstASilentServerFailsAtItsBudgetAndWritesNothing() throws Exception {
+    HttpCalDavClient closeLater = null;
     CountDownLatch release = new CountDownLatch(1);
     HttpServer silent = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     ExecutorService handlers = Executors.newCachedThreadPool();
@@ -1150,7 +1151,12 @@ public class CaldavInvitationLandingServiceTest {
                                                                                    null, null, null, "personal", null, null));
       ConnectorCredentialsService credentials = Mockito.mock(ConnectorCredentialsService.class);
       Mockito.doReturn(new HttpConnectorCredentials("Basic am9objpzZWNyZXQ=", null)).when(credentials).produce(any());
-      ReflectionTestUtils.setField(service, "calDavClient", new HttpCalDavClient(caldavServerService, new CaldavCredentialsResolver(credentials)));
+      // the server is on the loopback: a deployment whose CalDAV server is internal says so
+      HttpCalDavClient loopbackClient = new HttpCalDavClient(caldavServerService,
+                                                             new CaldavCredentialsResolver(credentials),
+                                                             new CaldavServerUrlValidator("https", "80,443", "", true));
+      ReflectionTestUtils.setField(service, "calDavClient", loopbackClient);
+      closeLater = loopbackClient;
       when(caldavSyncStorage.getObjectByUid(PAIR, UID)).thenReturn(mapping(HREF));
 
       long started = System.nanoTime();
@@ -1164,6 +1170,9 @@ public class CaldavInvitationLandingServiceTest {
       verify(agendaEventAttendeeService, never()).sendEventResponse(anyLong(), anyLong(), any(), Mockito.anyBoolean());
     } finally {
       System.clearProperty(CaldavInvitationLandingService.LANDING_BUDGET_PROPERTY);
+      if (closeLater != null) {
+        closeLater.close();
+      }
       release.countDown();
       silent.stop(0);
       handlers.shutdownNow();

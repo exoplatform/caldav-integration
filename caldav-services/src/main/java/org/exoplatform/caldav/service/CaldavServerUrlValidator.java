@@ -30,6 +30,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import org.exoplatform.caldav.client.GuardedHttpClient;
+
+import io.meeds.commons.http.SafeAddressGuard;
+
 /**
  * Checks the address of a CalDAV server BEFORE the platform is made to connect
  * to it.
@@ -46,20 +50,19 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * <b>What it decides.</b> Scheme (https, http only where the deployment opts
- * in), host (loopback, link-local and private ranges refused by default), and
- * shape (no credentials in the URL, no fragment, no port outside the allowed
- * set). It <b>refuses</b>; it never rewrites what it was given, because a
+ * in), host (every range {@link SafeAddressGuard#isBlocked} refuses, refused
+ * by default), and shape (no credentials in the URL, no fragment, no port
+ * outside the allowed set). It <b>refuses</b>; it never rewrites what it was given, because a
  * sanitised address is an address nobody typed and nobody can reason about.
  *
  * <p>
- * <b>What it does not close — say it plainly.</b> The host check resolves the
- * name and judges the addresses it gets back <i>at declaration time</i>. A
- * name that resolves inside the allowed set now can resolve to a blocked
- * address a second later, and nothing here would know: that is DNS rebinding,
- * and validating at declaration time reduces the surface without closing it.
- * Closing it needs the check to move to connection time, per connection, on
- * the address actually dialled — which the JDK HTTP client does not offer a
- * hook for. Nothing in this class should be read as claiming otherwise.
+ * <b>Declaration and connection.</b> This check gives the administrator an
+ * early, readable refusal. The address of each connection is judged again
+ * when it is dialled, by the transport every connection to a declared server
+ * rides ({@code GuardedHttpClient}), with the same ranges
+ * ({@link SafeAddressGuard#isBlocked}) and the same two settings, also for a
+ * client an add-on builds for itself. An add-on's own HTTP client is not
+ * covered.
  *
  * <p>
  * <b>The {@code {username}} placeholder.</b> A declared URL may carry one; it
@@ -91,8 +94,14 @@ public class CaldavServerUrlValidator {
   /** Refused: the {@code {username}} placeholder sits in the authority. */
   public static final String       USERNAME_IN_AUTHORITY_MESSAGE = "caldav.server.url.usernameInAuthority";
 
-  /** Refused: the host points at a loopback, link-local or private address. */
+  /** Refused: the host points at an address of a range the check refuses. */
   public static final String       PRIVATE_ADDRESS_MESSAGE      = "caldav.server.url.privateAddress";
+
+  /**
+   * Refused: the host is a numeric address written in another form than four
+   * decimal numbers from 0 to 255, without leading zeros.
+   */
+  public static final String       NON_CANONICAL_ADDRESS_MESSAGE = "caldav.server.url.nonCanonicalAddress";
 
   /** Refused: the host resolves to nothing. */
   public static final String       UNRESOLVABLE_MESSAGE         = "caldav.server.url.unresolvable";
@@ -131,9 +140,10 @@ public class CaldavServerUrlValidator {
    * @param allowedHosts comma-separated hosts exempted from the private-address
    *          block — the narrow opt-out, for the deployment whose CalDAV server
    *          genuinely is internal; empty by default
-   * @param allowPrivateAddresses whether ANY private, loopback or link-local
-   *          address may be declared; false by default, and the blunt
-   *          instrument next to the host list above
+   * @param allowPrivateAddresses whether ANY address the check refuses may be
+   *          declared, and dialled by the transports that apply these
+   *          settings; false by default, and the blunt instrument next to the
+   *          host list above
    */
   @Autowired
   public CaldavServerUrlValidator(@Value("${exo.agenda.caldav.server.allowedSchemes:https}")
@@ -165,9 +175,23 @@ public class CaldavServerUrlValidator {
                            CaldavHostResolver hostResolver) {
     this.allowedSchemes = lowerCaseSet(allowedSchemes);
     this.allowedPorts = portSet(allowedPorts);
-    this.allowedHosts = lowerCaseSet(allowedHosts);
+    this.allowedHosts = normalizedSet(allowedHosts);
     this.allowPrivateAddresses = allowPrivateAddresses;
     this.hostResolver = hostResolver;
+  }
+
+  /**
+   * @return whether any private address may be declared and dialled
+   */
+  public boolean isAllowPrivateAddresses() {
+    return allowPrivateAddresses;
+  }
+
+  /**
+   * @return the normalized hosts exempted from the private-address block
+   */
+  public Set<String> getAllowedHosts() {
+    return Set.copyOf(allowedHosts);
   }
 
   /**
@@ -308,13 +332,21 @@ public class CaldavServerUrlValidator {
 
   /**
    * Resolves the declared host and refuses it when ANY address it points at is
-   * one the platform must not be driven to — loopback, link-local, private,
-   * carrier-grade NAT, multicast, broadcast, the unspecified address, or an
-   * IPv6 unique-local one.
+   * one the platform must not be driven to — this-network (0.0.0.0/8),
+   * loopback, link-local, private, carrier-grade NAT, multicast, broadcast, the
+   * reserved, IETF-protocol and benchmarking ranges, an IPv6 unique-local or
+   * site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
+   * IPv4-compatible, NAT64, 6to4).
    *
    * <p>
    * Every returned address is judged, not the first: a name answering with one
    * public address and one loopback address is a name that reaches loopback.
+   *
+   * <p>
+   * A numeric host written in another form than a canonical dotted quad
+   * ({@code 0177.0.0.1}, {@code 2130706433}) is refused before any lookup: the
+   * JVM and a proxy may not read it alike, so the address judged may not be the
+   * one dialled.
    *
    * <p>
    * A host the deployment listed in {@code allowedHosts} skips this check
@@ -326,8 +358,11 @@ public class CaldavServerUrlValidator {
    *           an address the platform must not reach
    */
   private void checkAddresses(String host) {
-    if (allowPrivateAddresses || allowedHosts.contains(StringUtils.lowerCase(host, Locale.ENGLISH))) {
+    if (allowPrivateAddresses || allowedHosts.contains(GuardedHttpClient.normalizeHost(host))) {
       return;
+    }
+    if (GuardedHttpClient.isNonCanonicalIpv4Literal(host)) {
+      throw new IllegalArgumentException(NON_CANONICAL_ADDRESS_MESSAGE);
     }
     InetAddress[] addresses;
     try {
@@ -339,88 +374,10 @@ public class CaldavServerUrlValidator {
       throw new IllegalArgumentException(UNRESOLVABLE_MESSAGE);
     }
     for (InetAddress address : addresses) {
-      if (isBlocked(address)) {
+      if (SafeAddressGuard.isBlocked(address)) {
         throw new IllegalArgumentException(PRIVATE_ADDRESS_MESSAGE);
       }
     }
-  }
-
-  /**
-   * Whether one resolved address is outside what a declared CalDAV server may
-   * point at.
-   *
-   * <p>
-   * The JDK predicates cover most of it; the byte inspection below covers what
-   * they do not — 0.0.0.0/8, carrier-grade NAT, the IPv4 broadcast address,
-   * IPv6 unique-local space, and the IPv4 address embedded in an IPv4-mapped
-   * or IPv4-compatible IPv6 address, which is how {@code ::ffff:127.0.0.1}
-   * would otherwise walk past a loopback check.
-   *
-   * @param address one address the declared host resolves to
-   * @return true when the platform must not be driven to it
-   */
-  private boolean isBlocked(InetAddress address) {
-    if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-        || address.isSiteLocalAddress() || address.isMulticastAddress()) {
-      return true;
-    }
-    byte[] bytes = address.getAddress();
-    if (bytes.length == 4) {
-      return isBlockedIpv4(bytes);
-    }
-    if (bytes.length == 16) {
-      if ((bytes[0] & 0xFE) == 0xFC) {
-        // fc00::/7 — IPv6 unique local addresses, the site-local replacement
-        // the JDK's isSiteLocalAddress does not recognise.
-        return true;
-      }
-      byte[] embedded = embeddedIpv4(bytes);
-      return embedded.length == 4 && isBlockedIpv4(embedded);
-    }
-    return false;
-  }
-
-  /**
-   * Whether four address bytes name an IPv4 address the platform must not be
-   * driven to, over and above what the JDK predicates already refused.
-   *
-   * @param bytes the four bytes of an IPv4 address
-   * @return true when the address is out of bounds
-   */
-  private boolean isBlockedIpv4(byte[] bytes) {
-    int first = bytes[0] & 0xFF;
-    int second = bytes[1] & 0xFF;
-    return first == 0                                  // 0.0.0.0/8, "this network"
-        || first == 127                                // loopback, restated for the embedded case
-        || first == 255                                // broadcast
-        || (first == 10)                               // RFC 1918, restated for the embedded case
-        || (first == 172 && second >= 16 && second <= 31)
-        || (first == 192 && second == 168)
-        || (first == 169 && second == 254)             // link-local, restated for the embedded case
-        || (first == 100 && second >= 64 && second <= 127); // RFC 6598 carrier-grade NAT
-  }
-
-  /**
-   * The IPv4 address embedded in an IPv4-mapped ({@code ::ffff:a.b.c.d}) or
-   * IPv4-compatible ({@code ::a.b.c.d}) IPv6 address, when there is one.
-   *
-   * @param bytes the sixteen bytes of an IPv6 address
-   * @return the four embedded IPv4 bytes, or an empty array when the address
-   *         embeds none — a real answer is always four bytes, so an empty one
-   *         is unambiguous
-   */
-  private byte[] embeddedIpv4(byte[] bytes) {
-    for (int i = 0; i < 10; i++) {
-      if (bytes[i] != 0) {
-        return new byte[0];
-      }
-    }
-    boolean mapped = (bytes[10] & 0xFF) == 0xFF && (bytes[11] & 0xFF) == 0xFF;
-    boolean compatible = bytes[10] == 0 && bytes[11] == 0;
-    if (!mapped && !compatible) {
-      return new byte[0];
-    }
-    return new byte[] { bytes[12], bytes[13], bytes[14], bytes[15] };
   }
 
   /**
@@ -446,6 +403,24 @@ public class CaldavServerUrlValidator {
       }
     }
     return false;
+  }
+
+  /**
+   * The entries of a comma-separated list of hosts, each normalised as the
+   * connection check normalises a host.
+   *
+   * @param value the configured value, possibly null or blank
+   * @return the normalised entries, never null
+   */
+  private Set<String> normalizedSet(String value) {
+    Set<String> entries = new LinkedHashSet<>();
+    for (String entry : lowerCaseSet(value)) {
+      String normalized = GuardedHttpClient.normalizeHost(entry);
+      if (!normalized.isEmpty()) {
+        entries.add(normalized);
+      }
+    }
+    return entries;
   }
 
   /**
