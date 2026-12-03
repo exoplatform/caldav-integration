@@ -238,15 +238,19 @@ public class CaldavServerUrlValidatorTest {
   }
 
   /**
-   * Loopback is refused however it is spelled: by name, by dotted quad, by the
-   * packed-decimal and octal forms a resolver still accepts, by IPv6, and by
-   * the IPv4-mapped IPv6 form whose {@code isLoopbackAddress} answers false.
+   * Loopback is refused however it is spelled: by name, by dotted quad, by
+   * IPv6, and by the IPv4-mapped IPv6 form whose {@code isLoopbackAddress}
+   * answers false. The packed-decimal and octal forms a resolver still accepts
+   * are refused as numeric hosts that are not canonical dotted quads.
    */
   @Test
   public void shouldRefuseLoopbackHoweverItIsSpelled() {
-    String[] hosts = { "localhost", "127.0.0.1", "2130706433", "0177.0.0.1", "[::1]", "[::ffff:127.0.0.1]" };
+    String[] hosts = { "localhost", "127.0.0.1", "[::1]", "[::ffff:127.0.0.1]" };
     for (String host : hosts) {
       assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
+    }
+    for (String host : new String[] { "2130706433", "0177.0.0.1" }) {
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.NON_CANONICAL_ADDRESS_MESSAGE);
     }
   }
 
@@ -259,7 +263,7 @@ public class CaldavServerUrlValidatorTest {
   @Test
   public void shouldRefuseANumericHostThatIsNotACanonicalDottedQuadBeforeAnyLookup() {
     for (String host : new String[] { "127.000.0.1", "127.0.0.01", "2130706434" }) {
-      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.NON_CANONICAL_ADDRESS_MESSAGE);
     }
   }
 

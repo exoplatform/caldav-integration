@@ -97,6 +97,12 @@ public class CaldavServerUrlValidator {
   /** Refused: the host points at an address of a range the check refuses. */
   public static final String       PRIVATE_ADDRESS_MESSAGE      = "caldav.server.url.privateAddress";
 
+  /**
+   * Refused: the host is a numeric address written in another form than four
+   * decimal numbers from 0 to 255, without leading zeros.
+   */
+  public static final String       NON_CANONICAL_ADDRESS_MESSAGE = "caldav.server.url.nonCanonicalAddress";
+
   /** Refused: the host resolves to nothing. */
   public static final String       UNRESOLVABLE_MESSAGE         = "caldav.server.url.unresolvable";
 
@@ -356,7 +362,7 @@ public class CaldavServerUrlValidator {
       return;
     }
     if (GuardedHttpClient.isNonCanonicalIpv4Literal(host)) {
-      throw new IllegalArgumentException(PRIVATE_ADDRESS_MESSAGE);
+      throw new IllegalArgumentException(NON_CANONICAL_ADDRESS_MESSAGE);
     }
     InetAddress[] addresses;
     try {
