@@ -17,6 +17,7 @@
 package org.exoplatform.caldav.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -591,6 +592,57 @@ class GuardedHttpClientTest {
     HttpRequest request = request("PROPFIND", "http://calendar.corp:" + port() + "/dav/");
     assertEquals(207, client.send(request, BodyHandlers.discarding()).statusCode());
     assertEquals(1, requests.get(), "the request reached the server through the proxy");
+  }
+
+  /**
+   * A numeric host is a canonical dotted quad or it is refused: every other
+   * spelling is one a proxy may read as another address than the JVM does.
+   */
+  @Test
+  void aNumericHostThatIsNotACanonicalDottedQuadIsNonCanonical() {
+    for (String host : new String[] { "0177.0.0.1", "127.000.0.1", "0x7f.0.0.1", "127.1", "2130706433", "127.0.0.01",
+        "0X7F.0.0.1", "127.0.0.1.", "256.0.0.1", "1.2.3.4.5" }) {
+      assertTrue(GuardedHttpClient.isNonCanonicalIpv4Literal(host), host);
+    }
+    for (String host : new String[] { "127.0.0.1", "10.0.0.1", "0.0.0.0", "255.255.255.255", "caldav.example.org",
+        "1example.com", "0xample.com", "", "::1", "[fe80::1]", "2001:db8::1" }) {
+      assertFalse(GuardedHttpClient.isNonCanonicalIpv4Literal(host), host);
+    }
+  }
+
+  /**
+   * Through a proxy, a numeric host written in another form than a canonical
+   * dotted quad is refused before it is looked up, and the proxy sees nothing.
+   */
+  @Test
+  void aNonCanonicalNumericServerHostIsRefusedBeforeAnyLookupAndTheProxy() {
+    AtomicInteger lookups = new AtomicInteger();
+    client = proxied(name -> {
+      lookups.incrementAndGet();
+      return addresses(93, 184, 215, 14);
+    });
+    HttpRequest request = request("PROPFIND", "http://0177.0.0.1:" + port() + "/dav/");
+    IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
+    assertTrue(refused.getMessage().contains("0177.0.0.1 is a numeric address written in a non-canonical form"),
+               refused.getMessage());
+    assertEquals(0, lookups.get(), "the host was not looked up");
+    assertEquals(0, requests.get(), "nothing reached the proxy");
+  }
+
+  /**
+   * The refusal of a non-canonical numeric host keeps the scope of the address
+   * check: an allowed host, or every address allowed, is not concerned.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aNonCanonicalNumericServerHostIsNotRefusedWhereTheAddressCheckIsOff() throws Exception {
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, false, Set.of("0177.0.0.1"), proxyOnly(), proxySelector());
+    assertEquals(207, client.send(request("PROPFIND", "http://0177.0.0.1:" + port() + "/dav/"),
+                                  BodyHandlers.discarding()).statusCode());
+    client = new GuardedHttpClient(CONNECT_TIMEOUT, true, Set.of(), proxyOnly(), proxySelector());
+    assertEquals(207, client.send(request("PROPFIND", "http://0177.0.0.1:" + port() + "/dav/"),
+                                  BodyHandlers.discarding()).statusCode());
   }
 
   private static HostResolver proxyOnly() {

@@ -72,6 +72,12 @@ final class GuardedRoutePlanner extends SystemDefaultRoutePlanner {
     // with every address allowed, or for an allowed host, nothing is looked up:
     // the name may be one only the proxy resolves
     if (!allowPrivateAddresses && !exemptHosts.contains(host)) {
+      // a proxy may read such a host as another address than the JVM does, so
+      // the address judged here would not be the one it dials
+      if (GuardedHttpClient.isNonCanonicalIpv4Literal(host)) {
+        throw new HttpException("The CalDAV server " + host + " is a numeric address written in a non-canonical form, which the "
+            + "proxy may read as another address than the platform does; write it as four decimal parts");
+      }
       try {
         guard.resolveAllowed(host);
       } catch (RefusedAddressException e) {

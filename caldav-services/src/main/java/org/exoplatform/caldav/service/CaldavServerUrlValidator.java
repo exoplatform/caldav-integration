@@ -337,6 +337,12 @@ public class CaldavServerUrlValidator {
    * public address and one loopback address is a name that reaches loopback.
    *
    * <p>
+   * A numeric host written in another form than a canonical dotted quad
+   * ({@code 0177.0.0.1}, {@code 127.1}, {@code 2130706433}) is refused before
+   * any lookup: the JVM and a proxy do not read it alike, so the address judged
+   * would not be the one dialled.
+   *
+   * <p>
    * A host the deployment listed in {@code allowedHosts} skips this check
    * entirely — that list is the deployment saying, explicitly, that this
    * internal server is the one it means.
@@ -348,6 +354,9 @@ public class CaldavServerUrlValidator {
   private void checkAddresses(String host) {
     if (allowPrivateAddresses || allowedHosts.contains(GuardedHttpClient.normalizeHost(host))) {
       return;
+    }
+    if (GuardedHttpClient.isNonCanonicalIpv4Literal(host)) {
+      throw new IllegalArgumentException(PRIVATE_ADDRESS_MESSAGE);
     }
     InetAddress[] addresses;
     try {

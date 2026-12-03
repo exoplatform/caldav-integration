@@ -251,6 +251,31 @@ public class CaldavServerUrlValidatorTest {
   }
 
   /**
+   * A numeric host written in another form than a canonical dotted quad is
+   * refused before any lookup, whatever the table would answer for it: the
+   * hosts below are absent from the table, which would make them unresolvable
+   * if they were looked up.
+   */
+  @Test
+  public void shouldRefuseANumericHostThatIsNotACanonicalDottedQuadBeforeAnyLookup() {
+    for (String host : new String[] { "127.000.0.1", "127.0.0.01", "2130706434" }) {
+      assertRefused(defaults, "https://" + host + "/dav/", CaldavServerUrlValidator.PRIVATE_ADDRESS_MESSAGE);
+    }
+  }
+
+  /**
+   * The refusal of a non-canonical numeric host has the scope of the address
+   * check: an allowed host, or every address allowed, is not refused for it.
+   */
+  @Test
+  public void shouldNotRefuseANonCanonicalNumericHostWhereTheAddressCheckIsOff() {
+    CaldavServerUrlValidator namedHost = validator("https", "80,443", "127.000.0.1", false);
+    assertDoesNotThrow(() -> namedHost.validate("https://127.000.0.1/dav/"));
+    CaldavServerUrlValidator anyPrivate = validator("https", "80,443", "", true);
+    assertDoesNotThrow(() -> anyPrivate.validate("https://127.000.0.1/dav/"));
+  }
+
+  /**
    * The declaration check refuses the same set the connection check does,
    * including the ranges beyond the common ones: IETF protocol assignments,
    * benchmarking, reserved, and NAT64 and 6to4 carrying a blocked IPv4.

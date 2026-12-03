@@ -53,6 +53,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -142,6 +143,12 @@ public class GuardedHttpClient extends HttpClient {
 
   /** The deadline state of the send the thread runs, which its sockets read before they connect. */
   private static final ThreadLocal<AtomicInteger> SEND_STATE      = new ThreadLocal<>();
+
+  /** A part of a numeric host: decimal digits, or a hex number written with its {@code 0x} prefix. */
+  private static final Pattern             NUMERIC_PART           = Pattern.compile("[0-9]*|0x[0-9a-f]*");
+
+  /** A part of a canonical dotted quad: no leading zero, at most three digits. */
+  private static final Pattern             CANONICAL_PART         = Pattern.compile("0|[1-9][0-9]{0,2}");
 
   /** Connections to one server: the relay holds one per request thread. */
   private static final int                 MAX_CONNECTIONS_PER_ROUTE = 100;
@@ -307,6 +314,44 @@ public class GuardedHttpClient extends HttpClient {
     } catch (IllegalArgumentException e) {
       return lower;
     }
+  }
+
+  /**
+   * Whether a host is a numeric address written in another form than a
+   * canonical dotted quad: made only of decimal digits, dots and hex numbers
+   * written {@code 0x...}, and not exactly four decimal parts of 0 to 255 with
+   * no leading zero. The JVM and a proxy do not read such a host alike, so
+   * {@code 0177.0.0.1} is the public 177.0.0.1 to the JVM and the loopback
+   * 127.0.0.1 to a proxy that reads a leading zero as octal: the address
+   * judged here would not be the one dialled. A name, an IPv6 literal and a
+   * canonical dotted quad are not concerned.
+   *
+   * @param host the host, in any spelling {@link #normalizeHost} accepts
+   * @return true for a numeric host that is not a canonical dotted quad
+   */
+  public static boolean isNonCanonicalIpv4Literal(String host) {
+    String normalized = normalizeHost(host);
+    String[] parts = normalized.split("\\.", -1);
+    boolean numeric = false;
+    for (String part : parts) {
+      if (!NUMERIC_PART.matcher(part).matches()) {
+        return false;
+      }
+      numeric |= !part.isEmpty();
+    }
+    return numeric && !isCanonicalDottedQuad(parts);
+  }
+
+  private static boolean isCanonicalDottedQuad(String[] parts) {
+    if (parts.length != 4) {
+      return false;
+    }
+    for (String part : parts) {
+      if (!CANONICAL_PART.matcher(part).matches() || Integer.parseInt(part) > 255) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override
