@@ -96,7 +96,7 @@ final class GuardedDnsResolver implements DnsResolver {
   /**
    * Whether a socket connecting to the host goes through a SOCKS proxy: the
    * first proxy the selector names for {@code socket://host:port}, the one the
-   * JVM's socket dials. A numeric host is never handed over by name.
+   * JVM's socket dials. An IP address literal is never handed over by name.
    */
   private boolean isSentToSocksProxy(String host, int port) {
     if (InetAddressUtils.isIPv4(host) || InetAddressUtils.isIPv6(host)) {

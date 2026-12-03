@@ -100,9 +100,9 @@ import io.meeds.commons.http.SafeFetchPolicy;
  * looked up; the proxy itself is dialled at the address the system lookup
  * gives, directly. A SOCKS proxy the JVM's sockets are configured with
  * ({@code socksProxyHost}, {@code socksNonProxyHosts}) carries the connections
- * that go direct: it is given the address the guard judged, or, for a host
- * the guard does not judge and that does not resolve here, its name, which a
- * SOCKS 5 proxy resolves.
+ * that go direct: it is given the address the lookup answered (judged unless
+ * the settings exempt the host), or, for a host they exempt that does not
+ * resolve here, its name, which a SOCKS 5 proxy resolves.
  * <p>
  * A request's {@link HttpRequest#timeout() timeout} is one deadline from the
  * start of the send to the answer's headers: waiting for a pooled connection,
@@ -323,8 +323,8 @@ public class GuardedHttpClient extends HttpClient {
   /**
    * Whether a host is a numeric address written in another form than a
    * canonical dotted quad: made only of decimal digits, dots and hex numbers
-   * written {@code 0x...}, and not exactly four decimal parts of 0 to 255 with
-   * no leading zero. The JVM and a proxy do not read such a host alike, so
+   * written {@code 0x...}, and not exactly four decimal numbers from 0 to 255,
+   * without leading zeros. The JVM and a proxy do not read such a host alike, so
    * {@code 0177.0.0.1} is the public 177.0.0.1 to the JVM and the loopback
    * 127.0.0.1 to a proxy that reads a leading zero as octal: the address
    * judged here would not be the one dialled. A name, an IPv6 literal and a
@@ -344,18 +344,6 @@ public class GuardedHttpClient extends HttpClient {
       numeric |= !part.isEmpty();
     }
     return numeric && !isCanonicalDottedQuad(parts);
-  }
-
-  private static boolean isCanonicalDottedQuad(String[] parts) {
-    if (parts.length != 4) {
-      return false;
-    }
-    for (String part : parts) {
-      if (!CANONICAL_PART.matcher(part).matches() || Integer.parseInt(part) > 255) {
-        return false;
-      }
-    }
-    return true;
   }
 
   @Override
@@ -554,7 +542,7 @@ public class GuardedHttpClient extends HttpClient {
    * Opens the socket of a connection for the send the thread runs, as the
    * connection manager does, but one that dials nothing once the send's
    * deadline has run out.
-   *
+   * <p>
    * The socket that dials the request's HTTP proxy connects directly, never
    * through the JVM's SOCKS proxy.
    *
@@ -635,6 +623,18 @@ public class GuardedHttpClient extends HttpClient {
     } catch (ExecutionException | TimeoutException e) {
       throw new IOException("The request body could not be read", e);
     }
+  }
+
+  private static boolean isCanonicalDottedQuad(String[] parts) {
+    if (parts.length != 4) {
+      return false;
+    }
+    for (String part : parts) {
+      if (!CANONICAL_PART.matcher(part).matches() || Integer.parseInt(part) > 255) {
+        return false;
+      }
+    }
+    return true;
   }
 
 }

@@ -50,14 +50,6 @@ final class GuardedConnectionOperator extends DefaultHttpClientConnectionOperato
     super(socketFactory, schemePortResolver, dnsResolver, tlsSocketStrategyLookup);
   }
 
-  /**
-   * @return whether the connection this thread opens dials the request's HTTP
-   *         proxy
-   */
-  static boolean dialsHttpProxy() {
-    return Boolean.TRUE.equals(DIALS_HTTP_PROXY.get());
-  }
-
   @Override
   public void connect(ManagedHttpClientConnection connection,
                       HttpHost endpointHost,
@@ -83,6 +75,14 @@ final class GuardedConnectionOperator extends DefaultHttpClientConnectionOperato
     } finally {
       DIALS_HTTP_PROXY.remove();
     }
+  }
+
+  /**
+   * @return whether the connection this thread opens dials the request's HTTP
+   *         proxy
+   */
+  static boolean dialsHttpProxy() {
+    return Boolean.TRUE.equals(DIALS_HTTP_PROXY.get());
   }
 
 }

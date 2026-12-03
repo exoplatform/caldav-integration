@@ -95,7 +95,8 @@ final class GuardedRoutePlanner extends SystemDefaultRoutePlanner {
       // the address judged here would not be the one it dials
       if (GuardedHttpClient.isNonCanonicalIpv4Literal(host)) {
         throw new HttpException("The CalDAV server " + host + " is a numeric address written in a non-canonical form, which the "
-            + "proxy may read as another address than the platform does; write it as four decimal parts");
+            + "proxy may read as another address than the platform does; write it as four decimal numbers from 0 to 255, "
+            + "without leading zeros");
       }
       try {
         guard.resolveAllowed(host);

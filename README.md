@@ -60,7 +60,10 @@ carrier-grade-NAT, multicast, broadcast, reserved (240.0.0.0/4), IETF-protocol
 (192.0.0.0/24) or benchmarking (198.18.0.0/15) address, an IPv6 unique-local or
 site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
 IPv4-compatible, NAT64 or 6to4) (every address the name answers with is
-judged, not the first); a URL carrying credentials, a fragment, or a port
+judged, not the first); a numeric host written in another form than four
+decimal numbers from 0 to 255, without leading zeros (`0177.0.0.1`, `127.1`,
+`2130706433`), which the platform and a proxy may read as different addresses;
+a URL carrying credentials, a fragment, or a port
 outside the allowed set; and a `{username}` placeholder sitting in the scheme
 or authority, where a substituted value could move the request to another host
 — after the authority it is fine, and that is where it belongs.
@@ -78,11 +81,15 @@ A proxy set for the JVM (`http.proxyHost`, `https.proxyHost`,
 the server's name is judged before the request leaves, with the same two
 settings (with `allowPrivateAddresses`, or for a host listed in `allowedHosts`,
 nothing is looked up, so a name only the proxy resolves still works: prefer
-listing that host); the proxy itself is dialled as configured. Between that check and
-the proxy's own lookup, the name can still change: with a proxy, the check of
-the address dialled is the proxy's. A SOCKS proxy set for the JVM
-(`socksProxyHost`) carries the connections that go direct, which it is handed
-with their address already judged.
+listing that host); a numeric host in another form than a canonical dotted quad
+is refused there too. The proxy itself is dialled as configured, directly.
+Between that check and the proxy's own lookup, the name can still change: with
+a proxy, the check of the address dialled is the proxy's. A SOCKS proxy set for
+the JVM (`socksProxyHost`, `socksNonProxyHosts`) carries the connections that
+go direct, never the connection to an HTTP proxy. It is handed the address the
+lookup answered, judged unless the two settings exempt the host; a host they
+exempt that does not resolve on this server is handed by name, for a SOCKS 5
+proxy to resolve. An IP address literal is never handed over by name.
 
 Tuning properties (defaults in parentheses):
 
