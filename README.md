@@ -100,7 +100,8 @@ Tuning properties (defaults in parentheses):
   declared URL may reach, implicit default ports included. An unreadable entry
   is ignored, so a typo narrows what is allowed and never widens it.
 - `exo.agenda.caldav.server.allowedHosts` (empty) — comma-separated hosts
-  exempted from the private-address block. The narrow opt-out, for the
+  exempted from the private-address block, and from the refusal of a numeric
+  host in another form than four decimal numbers. The narrow opt-out, for the
   deployment whose CalDAV server genuinely is internal. Prefer it over the
   switch below: it names the one server you mean.
 - `exo.agenda.caldav.server.allowPrivateAddresses` (`false`) — whether ANY

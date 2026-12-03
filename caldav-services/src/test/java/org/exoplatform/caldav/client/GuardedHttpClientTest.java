@@ -641,7 +641,7 @@ class GuardedHttpClientTest {
     AtomicInteger lookups = new AtomicInteger();
     client = proxied(name -> {
       lookups.incrementAndGet();
-      return addresses(93, 184, 215, 14);
+      return "proxy.internal".equals(name) ? addresses(127, 0, 0, 1) : addresses(93, 184, 215, 14);
     });
     HttpRequest request = request("PROPFIND", "http://0177.0.0.1:" + port() + "/dav/");
     IOException refused = assertThrows(IOException.class, () -> client.send(request, BodyHandlers.discarding()));
