@@ -20,9 +20,6 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       <v-list-item-title class="text-body font-weight-bold my-0">
         {{ $t('caldav.admin.servers.writeChannel.label') }}
       </v-list-item-title>
-      <div class="text-subtitle mt-1 mb-2">
-        {{ $t('caldav.admin.servers.writeChannel.hint') }}
-      </div>
       <!--
         One consequence line per option, as the destination control does: the
         right door depends on what the server behind this registration does
@@ -32,13 +29,13 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       -->
       <v-radio-group
         :value="selected"
-        class="mt-0 pt-0"
+        class="mt-0 pt-3"
         hide-details
         @change="choose">
         <div
-          v-for="option in options"
+          v-for="(option, index) in options"
           :key="option.value"
-          class="mb-4">
+          :class="index && 'mt-4' || ''">
           <div class="d-flex align-start">
             <v-radio
               :value="option.value"
@@ -54,6 +51,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           </div>
         </div>
       </v-radio-group>
+      <div class="text-subtitle mt-1">
+        {{ $t('caldav.admin.servers.writeChannel.hint') }}
+      </div>
     </v-list-item-content>
   </v-list-item>
 </template>

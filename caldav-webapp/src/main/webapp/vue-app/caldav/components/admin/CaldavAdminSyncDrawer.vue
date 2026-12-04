@@ -34,7 +34,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           {{ $t('caldav.admin.sync.description') }}
         </div>
         <!--
-          One field per line, label above and the reason under it: these are
+          One field per line, label above, the field, and the reason under it: these are
           five numbers whose consequences are not guessable from their names,
           and an administrator setting them once a year should not have to
           remember what a wide window costs.
@@ -43,12 +43,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           v-for="field in fields"
           :key="field.key"
           class="mb-6">
-          <label class="text-body font-weight-bold d-block mb-1">
+          <label class="text-body font-weight-bold d-block mb-2">
             {{ $t(`caldav.admin.sync.${field.key}.label`) }}
           </label>
-          <div class="text-subtitle mb-2">
-            {{ $t(`caldav.admin.sync.${field.key}.help`) }}
-          </div>
           <v-text-field
             v-model.number="tuning[field.key]"
             :suffix="$t(`caldav.admin.sync.unit.${field.unit}`)"
@@ -58,6 +55,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             outlined
             dense
             hide-details />
+          <div class="text-subtitle mt-1">
+            {{ $t(`caldav.admin.sync.${field.key}.help`) }}
+          </div>
         </div>
         <v-alert
           v-if="errorMessage"
