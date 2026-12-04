@@ -26,7 +26,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     </template>
     <template slot="content">
       <div class="pa-4">
-        <div class="text-subtitle mb-4">
+        <div class="text-body mb-4">
           {{ $t('caldav.calendarStates.drawer.description') }}
         </div>
         <div
