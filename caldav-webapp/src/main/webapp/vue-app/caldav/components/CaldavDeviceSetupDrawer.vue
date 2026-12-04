@@ -25,7 +25,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
     </template>
     <template slot="content">
       <div class="pa-4">
-        <div class="text-header mb-4">
+        <div class="text-body mb-4">
           {{ $t('caldav.deviceSetup.drawer.description') }}
         </div>
         <!--
@@ -36,7 +36,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           input the user can select and copy by hand, never text locked
           behind a dead button.
         -->
-        <div class="text-header mb-1">
+        <div class="text-body font-weight-bold mb-1">
           {{ $t('caldav.deviceSetup.serverAddress') }}
         </div>
         <v-card
@@ -50,6 +50,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             class="pa-0 ma-0"
             outlined
             readonly
+            hide-details
             dense>
             <template #append>
               <div class="pt-2px me-n1">
@@ -66,11 +67,11 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             </template>
           </v-text-field>
         </v-card>
-        <div class="text-header mb-1">
+        <div class="text-body font-weight-bold mb-1">
           {{ $t('caldav.deviceSetup.username') }}
         </div>
         <v-card
-          class="border-box-sizing mb-4"
+          class="border-box-sizing"
           min-width="180"
           max-width="100%"
           flat>
@@ -80,6 +81,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             class="pa-0 ma-0"
             outlined
             readonly
+            hide-details
             dense>
             <template #append>
               <div class="pt-2px me-n1">
@@ -96,7 +98,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             </template>
           </v-text-field>
         </v-card>
-        <div class="text-header">
+        <div class="text-subtitle mt-1">
           {{ $t('caldav.deviceSetup.passwordNote') }}
         </div>
       </div>
