@@ -33,7 +33,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           front of the other. The older key stays in the bundle untouched —
           existing keys are Crowdin's to change.
         -->
-        <div class="text-subtitle mb-4">
+        <div class="text-body mb-4">
           {{ $t('caldav.hiddenCalendars.drawer.about') }}
         </div>
         <v-list class="pa-0">
