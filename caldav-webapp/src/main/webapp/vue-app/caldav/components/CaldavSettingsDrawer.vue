@@ -37,7 +37,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       <v-form ref="form1" class="pa-2 ms-2 mt-4">
         <div class="d-flex flex-column flex-grow-1">
           <div class="d-flex flex-column mb-2">
-            <label class="d-flex flex-row font-weight-bold my-2">{{ $t('agenda.caldavCalendar.settings.connect.username.label') }}</label>
+            <label class="d-flex flex-row text-body font-weight-bold my-2">{{ $t('agenda.caldavCalendar.settings.connect.username.label') }}</label>
             <div class="d-flex flex-row">
               <v-text-field
                 v-model="account"
@@ -52,7 +52,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
             </div>
           </div>
           <div class="d-flex flex-column mb-2">
-            <label class="d-flex flex-row font-weight-bold my-2">{{ $t('agenda.caldavCalendar.settings.connect.password.label') }}</label>
+            <label class="d-flex flex-row text-body font-weight-bold my-2">{{ $t('agenda.caldavCalendar.settings.connect.password.label') }}</label>
             <div class="d-flex flex-row">
               <v-text-field
                 v-model="password"
