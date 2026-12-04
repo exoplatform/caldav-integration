@@ -17,19 +17,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <template>
   <v-list-item class="pa-0 mb-5" dense>
     <v-list-item-content class="py-0">
-      <v-list-item-title class="my-0">
+      <v-list-item-title class="text-body font-weight-bold my-0">
         {{ $t('caldav.admin.servers.mirrorTarget.label') }}
       </v-list-item-title>
-      <!--
-        The condition sits on the FIELD, not in the section subtitle. Said one
-        level up it would read as a per-user administrative control, and there
-        is none: a user turning meeting copies off in their own agenda settings
-        is the only thing that takes them out of this, and that is a sentence
-        about who the choice reaches, not about who makes it.
-      -->
-      <div class="text-caption text-sub-title mt-1 mb-2">
-        {{ $t('caldav.admin.servers.mirrorTarget.appliesTo') }}
-      </div>
       <!--
         One consequence line per option, and deliberately a consequence rather
         than a description of the mechanism: which of these is right depends on
@@ -40,13 +30,13 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       -->
       <v-radio-group
         :value="selected"
-        class="mt-0 pt-0"
+        class="mt-0 pt-3"
         hide-details
         @change="choose">
         <div
-          v-for="option in options"
+          v-for="(option, index) in options"
           :key="option.value"
-          class="mb-4">
+          :class="index && 'mt-4' || ''">
           <div class="d-flex align-start">
             <v-radio
               :value="option.value"
@@ -55,13 +45,23 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               hide-details />
             <div class="flex-grow-1 text-start">
               <div>{{ $t(option.labelKey) }}</div>
-              <div class="text-caption text-sub-title mt-1">
+              <div class="text-subtitle mt-1">
                 {{ $t(option.consequenceKey) }}
               </div>
             </div>
           </div>
         </div>
       </v-radio-group>
+      <!--
+        The condition sits on the FIELD, not in the section subtitle. Said one
+        level up it would read as a per-user administrative control, and there
+        is none: a user turning meeting copies off in their own agenda settings
+        is the only thing that takes them out of this, and that is a sentence
+        about who the choice reaches, not about who makes it.
+      -->
+      <div class="text-subtitle mt-1">
+        {{ $t('caldav.admin.servers.mirrorTarget.appliesTo') }}
+      </div>
       <!--
         Only while an EXISTING registration is being moved, and only while the
         choice actually differs from the stored one. On a declaration there are
@@ -70,7 +70,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       -->
       <div
         v-if="changing"
-        class="text-caption font-weight-bold mt-1">
+        class="text-subtitle font-weight-bold mt-1">
         <v-icon class="me-1" size="14">fas fa-people-carry</v-icon>
         {{ $t('caldav.admin.servers.mirrorTarget.moves') }}
       </div>
