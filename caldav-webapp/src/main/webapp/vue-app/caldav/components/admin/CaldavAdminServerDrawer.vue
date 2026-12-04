@@ -39,6 +39,9 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <caldav-admin-server-preset-select
           v-if="!server.id"
           @preset="applyPreset" />
+        <div v-if="server.id" class="caldav-admin-server-drawer-name text-body font-weight-bold mb-4">
+          {{ server.name }}
+        </div>
         <div class="text-body font-weight-bold mb-3">
           {{ $t('caldav.admin.servers.drawer.updateTheIcon') }}
         </div>
@@ -473,9 +476,7 @@ export default {
       return this.presetUrlPlaceholder || this.$t('caldav.admin.servers.url.placeholder');
     },
     drawerTitle() {
-      return this.server.id && this.$t('caldav.admin.servers.drawer.edit.title', {
-        0: this.server.name,
-      })
+      return this.server.id && this.$t('caldav.admin.servers.drawer.editServer.title')
         || this.$t('caldav.admin.servers.drawer.add.title');
     },
     drawerButtonLabel() {
