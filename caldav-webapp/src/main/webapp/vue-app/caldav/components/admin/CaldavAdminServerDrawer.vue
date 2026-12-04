@@ -39,7 +39,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <caldav-admin-server-preset-select
           v-if="!server.id"
           @preset="applyPreset" />
-        <div class="mb-3">
+        <div class="text-body font-weight-bold mb-3">
           {{ $t('caldav.admin.servers.drawer.updateTheIcon') }}
         </div>
         <caldav-admin-server-image-input
@@ -48,7 +48,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           class="mb-7"
           @icon="server.icon = $event"
           @reset="resetImage" />
-        <v-label for="caldavServerName">
+        <v-label for="caldavServerName" class="text-body font-weight-bold">
           {{ $t('caldav.admin.servers.name') }}
         </v-label>
         <v-text-field
@@ -68,7 +68,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         </v-list-item-title>
         <v-list-item class="pa-0 mb-5" dense>
           <v-list-item-content class="py-0">
-            <v-list-item-title class="my-0">
+            <v-list-item-title class="text-body font-weight-bold my-0">
               {{ $t('caldav.admin.servers.url') }}
             </v-list-item-title>
             <v-text-field
@@ -92,7 +92,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         </v-list-item>
         <v-list-item class="pa-0" dense>
           <v-list-item-content class="py-0">
-            <v-list-item-title class="my-0">
+            <v-list-item-title class="text-body font-weight-bold my-0">
               {{ $t('caldav.admin.servers.description') }}
             </v-list-item-title>
             <v-text-field
@@ -112,7 +112,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         <v-list-item class="pa-0 mb-5" dense>
           <v-list-item-content class="py-0">
             <div class="d-flex align-center">
-              <div class="flex-grow-1 text-start">
+              <div class="flex-grow-1 text-start text-body font-weight-bold">
                 {{ $t('caldav.admin.servers.answerLinks.label') }}
               </div>
               <v-switch
@@ -272,7 +272,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           <v-list-item-title class="pa-0 mt-7 mb-4 text-title">
             {{ $t('caldav.admin.servers.drawer.authentication') }}
           </v-list-item-title>
-          <v-label for="caldavServerAuthProvider">
+          <v-label for="caldavServerAuthProvider" class="text-body font-weight-bold">
             {{ $t('caldav.admin.servers.drawer.authProvider') }}
           </v-label>
           <v-select

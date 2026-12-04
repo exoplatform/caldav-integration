@@ -17,7 +17,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <template>
   <v-list-item class="pa-0 mb-5" dense>
     <v-list-item-content class="py-0">
-      <v-list-item-title class="my-0">
+      <v-list-item-title class="text-body font-weight-bold my-0">
         {{ $t('caldav.admin.servers.preset.label') }}
       </v-list-item-title>
       <v-select

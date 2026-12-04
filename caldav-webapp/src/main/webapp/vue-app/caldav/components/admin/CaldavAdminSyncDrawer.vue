@@ -30,7 +30,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         ref="tuningForm"
         class="mx-5 mt-5"
         @submit.stop.prevent="0">
-        <div class="text-subtitle mb-6">
+        <div class="text-body mb-6">
           {{ $t('caldav.admin.sync.description') }}
         </div>
         <!--
