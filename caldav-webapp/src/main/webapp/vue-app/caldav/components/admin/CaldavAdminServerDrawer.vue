@@ -63,7 +63,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           required="required"
           outlined
           dense />
-        <v-list-item-title class="pa-0 mt-7 mb-4 text-header">
+        <v-list-item-title class="pa-0 mt-7 mb-4 text-title">
           {{ $t('caldav.admin.servers.drawer.caldavSettings') }}
         </v-list-item-title>
         <v-list-item class="pa-0 mb-5" dense>
@@ -80,11 +80,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               maxlength="1000"
               required="required"
               outlined
-              dense />
-            <div class="text-caption text-sub-title mb-2">
+              dense
+              hide-details />
+            <div class="text-subtitle mt-1 mb-2">
               {{ $t('caldav.admin.servers.url.hint') }}
             </div>
-            <div class="text-caption text-sub-title mb-2">
+            <div class="text-subtitle mb-2">
               {{ $t('caldav.admin.servers.url.reachabilityHint') }}
             </div>
           </v-list-item-content>
@@ -105,7 +106,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               dense />
           </v-list-item-content>
         </v-list-item>
-        <v-list-item-title class="pa-0 mt-7 mb-4 text-header">
+        <v-list-item-title class="pa-0 mt-7 mb-4 text-title">
           {{ $t('caldav.admin.servers.copies.title') }}
         </v-list-item-title>
         <v-list-item class="pa-0 mb-5" dense>
@@ -127,7 +128,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               who can answer it — and is told what happens when neither side
               offers anything.
             -->
-            <div class="text-caption text-sub-title mt-2">
+            <div class="text-subtitle mt-1">
               {{ $t('caldav.admin.servers.answerLinks.hint') }}
             </div>
           </v-list-item-content>
@@ -155,10 +156,10 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           section reads as "unsupported here" or "not implemented" rather than as
           the good news it is. The empty state says which.
         -->
-        <v-list-item-title class="pa-0 mt-7 mb-2 text-header">
+        <v-list-item-title class="pa-0 mt-7 mb-2 text-title">
           {{ $t('caldav.admin.servers.quirks.title') }}
         </v-list-item-title>
-        <div class="text-caption text-sub-title mb-4">
+        <div class="text-subtitle mb-4">
           {{ observedQuirks.length && $t('caldav.admin.servers.quirks.subtitle')
             || $t('caldav.admin.servers.quirks.none') }}
         </div>
@@ -186,8 +187,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                   {{ $t(quirk.labelKey, {0: quirk.property}) }}
                 </div>
                 <div
-                  :class="quirk.warning && 'error--text' || 'text-sub-title'"
-                  class="text-caption mt-1">
+                  :class="quirk.warning && 'text-subtitle-font-size error--text' || 'text-subtitle'"
+                  class="mt-1">
                   {{ $t(quirk.costKey, {0: quirk.property}) }}
                 </div>
                 <!--
@@ -199,11 +200,11 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                 -->
                 <div
                   v-if="quirk.changesWhatIsWritten"
-                  class="text-caption font-weight-bold mt-1">
+                  class="text-subtitle font-weight-bold mt-1">
                   <v-icon class="me-1" size="14">fas fa-pen</v-icon>
                   {{ $t('caldav.admin.servers.quirks.changesWhatIsWritten') }}
                 </div>
-                <div class="text-caption text-sub-title mt-1">
+                <div class="text-subtitle mt-1">
                   {{ $t(quirk.seenKey, {0: quirk.count}) }}
                 </div>
               </div>
@@ -223,10 +224,10 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           gives: a missing section reads as "not checked" rather than as the
           good news it is.
         -->
-        <v-list-item-title class="pa-0 mt-7 mb-2 text-header">
+        <v-list-item-title class="pa-0 mt-7 mb-2 text-title">
           {{ $t('caldav.admin.servers.foreignWriters.title') }}
         </v-list-item-title>
-        <div class="text-caption text-sub-title mb-4">
+        <div class="text-subtitle mb-4">
           {{ foreignWriters.length && $t('caldav.admin.servers.foreignWriters.subtitle')
             || $t('caldav.admin.servers.foreignWriters.none') }}
         </div>
@@ -247,10 +248,10 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
                 <div class="font-weight-bold">
                   {{ writer.authority }}
                 </div>
-                <div class="text-caption mt-1">
+                <div class="text-subtitle mt-1">
                   {{ $t('caldav.admin.servers.foreignWriters.cost') }}
                 </div>
-                <div class="text-caption text-sub-title mt-1">
+                <div class="text-subtitle mt-1">
                   {{ $t('caldav.admin.servers.foreignWriters.lastSeen', {0: lastSeenOn(writer)}) }}
                 </div>
               </div>
@@ -259,7 +260,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         </v-list-item>
         <div
           v-if="foreignWriters.length"
-          class="text-caption text-sub-title mb-2">
+          class="text-subtitle mb-2">
           {{ $t('caldav.admin.servers.foreignWriters.resolution') }}
         </div>
         <!-- How this server authenticates. One section, two halves: the
@@ -268,7 +269,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
              descriptor the provider publishes - so a new provider adds fields
              to this drawer without a line changing in it. -->
         <template v-if="providerSelectable">
-          <v-list-item-title class="pa-0 mt-7 mb-4 text-header">
+          <v-list-item-title class="pa-0 mt-7 mb-4 text-title">
             {{ $t('caldav.admin.servers.drawer.authentication') }}
           </v-list-item-title>
           <v-label for="caldavServerAuthProvider">

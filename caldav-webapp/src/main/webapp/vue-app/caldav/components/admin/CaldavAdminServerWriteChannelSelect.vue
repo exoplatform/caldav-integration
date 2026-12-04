@@ -20,7 +20,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       <v-list-item-title class="my-0">
         {{ $t('caldav.admin.servers.writeChannel.label') }}
       </v-list-item-title>
-      <div class="text-caption text-sub-title mt-1 mb-2">
+      <div class="text-subtitle mt-1 mb-2">
         {{ $t('caldav.admin.servers.writeChannel.hint') }}
       </div>
       <!--
@@ -47,7 +47,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               hide-details />
             <div class="flex-grow-1 text-start">
               <div>{{ $t(option.labelKey, [option.value]) }}</div>
-              <div class="text-caption text-sub-title mt-1">
+              <div class="text-subtitle mt-1">
                 {{ $t(option.consequenceKey) }}
               </div>
             </div>

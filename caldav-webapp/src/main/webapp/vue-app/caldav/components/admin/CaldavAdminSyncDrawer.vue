@@ -43,7 +43,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           v-for="field in fields"
           :key="field.key"
           class="mb-6">
-          <label class="font-weight-bold d-block mb-1">
+          <label class="text-body font-weight-bold d-block mb-1">
             {{ $t(`caldav.admin.sync.${field.key}.label`) }}
           </label>
           <div class="text-subtitle mb-2">
@@ -73,16 +73,16 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           has just changed where meeting copies go cannot tell that from "no
           account has synchronised yet". The empty state says which.
         -->
-        <v-list-item-title class="pa-0 mt-7 mb-2 text-header">
+        <v-list-item-title class="pa-0 mt-7 mb-2 text-title">
           {{ $t('caldav.admin.sync.reports.title') }}
         </v-list-item-title>
-        <div class="text-caption text-sub-title mb-4">
+        <div class="text-subtitle mb-4">
           {{ reports.length && $t('caldav.admin.sync.reports.subtitle')
             || $t('caldav.admin.sync.reports.none') }}
         </div>
         <div
           v-if="reportsError"
-          class="text-caption error--text mb-4">
+          class="text-subtitle-font-size error--text mb-4">
           {{ $t('caldav.admin.sync.reports.loadFailed') }}
         </div>
         <div
@@ -90,8 +90,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           :key="report.userIdentityId"
           class="mb-4">
           <div class="font-weight-bold">{{ reportName(report) }}</div>
-          <div class="text-caption text-sub-title">{{ reportDate(report) }}</div>
-          <div class="text-caption text-sub-title mt-1">
+          <div class="text-subtitle">{{ reportDate(report) }}</div>
+          <div class="text-subtitle mt-1">
             {{ $t('caldav.admin.sync.reports.checked', checkedArgs(report)) }}
           </div>
           <!--
@@ -102,12 +102,12 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           -->
           <div
             v-if="relocated(report)"
-            class="text-caption mt-1 font-weight-bold">
+            class="text-subtitle mt-1 font-weight-bold">
             {{ $t('caldav.admin.sync.reports.moved', movedArgs(report)) }}
           </div>
           <div
             v-else
-            class="text-caption text-sub-title mt-1">
+            class="text-subtitle mt-1">
             {{ $t('caldav.admin.sync.reports.notMoved') }}
           </div>
         </div>

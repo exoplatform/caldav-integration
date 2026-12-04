@@ -27,7 +27,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         is the only thing that takes them out of this, and that is a sentence
         about who the choice reaches, not about who makes it.
       -->
-      <div class="text-caption text-sub-title mt-1 mb-2">
+      <div class="text-subtitle mt-1 mb-2">
         {{ $t('caldav.admin.servers.mirrorTarget.appliesTo') }}
       </div>
       <!--
@@ -55,7 +55,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
               hide-details />
             <div class="flex-grow-1 text-start">
               <div>{{ $t(option.labelKey) }}</div>
-              <div class="text-caption text-sub-title mt-1">
+              <div class="text-subtitle mt-1">
                 {{ $t(option.consequenceKey) }}
               </div>
             </div>
@@ -70,7 +70,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       -->
       <div
         v-if="changing"
-        class="text-caption font-weight-bold mt-1">
+        class="text-subtitle font-weight-bold mt-1">
         <v-icon class="me-1" size="14">fas fa-people-carry</v-icon>
         {{ $t('caldav.admin.servers.mirrorTarget.moves') }}
       </div>
