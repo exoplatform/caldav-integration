@@ -28,11 +28,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.InetSocketAddress;
-import java.net.http.HttpClient;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -73,6 +77,10 @@ class HttpCalDavClientDeadlineTest {
 
   private AtomicInteger   requests;
 
+  private ServerSocket trickle;
+
+  private CalDavEndpoint  trickleEndpoint;
+
   private HttpCalDavClient client;
 
   private CalDavEndpoint  endpoint;
@@ -81,7 +89,7 @@ class HttpCalDavClientDeadlineTest {
 
   /**
    * A loopback server with a handler that never answers (/silent/), one that
-   * sends its headers and a few bytes of a longer body and stops (/trickle/),
+   * sends its headers and then one byte of a longer body every 150 ms (/trickle/),
    * and a client registered against it.
    *
    * @throws Exception never
@@ -100,9 +108,12 @@ class HttpCalDavClientDeadlineTest {
       requests.incrementAndGet();
       exchange.sendResponseHeaders(200, 1000);
       try (OutputStream body = exchange.getResponseBody()) {
-        body.write("BEGIN:VCALENDAR".getBytes(StandardCharsets.UTF_8));
-        body.flush();
-        awaitRelease();
+        // one byte every 150 ms, faster than the request timeout can fire
+        for (int i = 0; i < 400 && release.getCount() > 0; i++) {
+          body.write('a');
+          body.flush();
+          pause(150);
+        }
       }
     });
     server.createContext("/dav/refuse-late/", exchange -> {
@@ -118,6 +129,8 @@ class HttpCalDavClientDeadlineTest {
     handlers = Executors.newCachedThreadPool();
     server.setExecutor(handlers);
     server.start();
+    trickle = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    handlers.execute(() -> acceptTrickling());
     CaldavServerService caldavServerService = mock(CaldavServerService.class);
     lenient().when(caldavServerService.resolveServer(1L))
              .thenReturn(new CaldavServer(1L, "agenda.caldavCalendar", "Loopback", null,
@@ -125,8 +138,15 @@ class HttpCalDavClientDeadlineTest {
                                           null, null, true, null, null, null, null, null, null, "personal", null, null));
     credentials = mock(ConnectorCredentialsService.class);
     doReturn(new HttpConnectorCredentials("Basic YWxpY2U6c2VjcmV0", null)).when(credentials).produce(any());
-    client = new HttpCalDavClient(HttpClient.newHttpClient(), caldavServerService, new CaldavCredentialsResolver(credentials));
+    client = new HttpCalDavClient(new GuardedHttpClient(Duration.ofSeconds(10), true, Set.of(), InetAddress::getAllByName),
+                                 caldavServerService,
+                                 new CaldavCredentialsResolver(credentials));
+    lenient().when(caldavServerService.resolveServer(2L))
+             .thenReturn(new CaldavServer(2L, "agenda.caldavCalendar", "Trickle", null,
+                                          "http://127.0.0.1:" + trickle.getLocalPort() + "/dav/", true, null, null,
+                                          null, null, true, null, null, null, null, null, null, "personal", null, null));
     endpoint = client.endpoint(1L, "alice");
+    trickleEndpoint = client.endpoint(2L, "alice");
   }
 
   /**
@@ -135,8 +155,57 @@ class HttpCalDavClientDeadlineTest {
   @AfterEach
   void tearDown() {
     release.countDown();
+    client.close();
     server.stop(0);
     handlers.shutdownNow();
+    try {
+      trickle.close();
+    } catch (IOException e) {
+      // closed anyway
+    }
+  }
+
+  /**
+   * Answers every connection with the first bytes of a header, one byte every
+   * 150 ms, so that no single read ever waits long.
+   */
+  private void acceptTrickling() {
+    try {
+      while (!trickle.isClosed()) {
+        Socket connection = trickle.accept();
+        handlers.execute(() -> {
+          try (connection) {
+            connection.getInputStream().read(new byte[4096]);
+            OutputStream out = connection.getOutputStream();
+            out.write("HTTP/1.1 200 OK\r\nX-Slow: ".getBytes(StandardCharsets.US_ASCII));
+            for (int i = 0; i < 60; i++) {
+              out.write('a');
+              out.flush();
+              Thread.sleep(150);
+            }
+          } catch (IOException | InterruptedException e) {
+            // the client gave up
+          }
+        });
+      }
+    } catch (IOException e) {
+      // the socket was closed
+    }
+  }
+
+  /**
+   * A server that sends the bytes of its headers one at a time never makes a
+   * single read wait, yet the request ends with the budget: the request
+   * timeout is a deadline over the headers, not a limit on each read.
+   */
+  @Test
+  void aServerTricklingItsHeadersEndsWithTheBudget() {
+    long started = System.nanoTime();
+    try (CalDavDeadline deadline = CalDavDeadline.start(Duration.ofMillis(500))) {
+      assertThrows(CalDavDeadlineException.class, () -> client.fetchObject(trickleEndpoint, "/dav/a.ics"));
+    }
+    long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+    assertTrue(elapsed >= 400 && elapsed < 4000, "cut at the budget: " + elapsed + " ms");
   }
 
   /**
@@ -156,9 +225,10 @@ class HttpCalDavClientDeadlineTest {
   }
 
   /**
-   * A server that sends its headers and then a body that never ends is cut
-   * when the budget runs out: the request timeout no longer runs once the
-   * headers are in.
+   * A server that sends its headers and then a body that never ends, one byte
+   * at a time and faster than the request timeout, is cut when the budget runs
+   * out: each read is bounded by the request timeout, and only the budget
+   * bounds the whole body.
    */
   @Test
   void aBodyThatNeverEndsIsCutWithTheBudget() {

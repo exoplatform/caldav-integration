@@ -55,18 +55,41 @@ rather than at synchronisation time, where the same refusal is an unexplained
 sync failure. The check **refuses**; it never rewrites what it was given.
 
 What is refused by default: a scheme other than `https`; a host that resolves
-to a loopback, link-local, private, carrier-grade-NAT, multicast, broadcast or
-IPv6 unique-local address (every address the name answers with is judged, not
-the first); a URL carrying credentials, a fragment, or a port outside the
-allowed set; and a `{username}` placeholder sitting in the scheme or authority,
-where a substituted value could move the request to another host — after the
-authority it is fine, and that is where it belongs.
+to a this-network (0.0.0.0/8), loopback, link-local, private,
+carrier-grade-NAT, multicast, broadcast, reserved (240.0.0.0/4), IETF-protocol
+(192.0.0.0/24) or benchmarking (198.18.0.0/15) address, an IPv6 unique-local or
+site-local one, or an IPv6 address embedding one of those (IPv4-mapped,
+IPv4-compatible, NAT64 or 6to4) (every address the name answers with is
+judged, not the first); a numeric host written in another form than four
+decimal numbers from 0 to 255, without leading zeros (`0177.0.0.1`,
+`2130706433`), which the platform and a proxy may read as different
+addresses; a URL carrying credentials, a fragment, or a port outside the
+allowed set; and a `{username}` placeholder sitting in the scheme or
+authority, where a substituted value could move the request to another host
+— after the authority it is fine, and that is where it belongs.
 
-**What this does not close.** The host check resolves the name and judges the
-answer *at declaration time*. A name that resolves inside the allowed set now
-can resolve to a blocked address a second later, and nothing here would know:
-that is DNS rebinding. Validating at declaration time reduces the surface; it
-does not close it.
+**Declaration and connection.** The check above gives the administrator an
+early, readable refusal. The address of each connection to a declared server
+is judged again when it is dialled, with the same ranges and the same two
+settings (`allowPrivateAddresses`, `allowedHosts`), by the same transport
+class in the add-on's sync, discovery and relay requests, and in any
+`HttpCalDavClient` an add-on builds for itself. An add-on's own HTTP client (a
+REST client of its own, for example) is not covered.
+
+A proxy set for the JVM (`http.proxyHost`, `https.proxyHost`,
+`http.nonProxyHosts`) is used. The proxy then resolves and dials the server, so
+the server's name is judged before the request leaves, with the same two
+settings (with `allowPrivateAddresses`, or for a host listed in `allowedHosts`,
+nothing is looked up, so a name only the proxy resolves still works: prefer
+listing that host); a numeric host in another form than a canonical dotted quad
+is refused there too. The proxy itself is dialled as configured, directly.
+Between that check and the proxy's own lookup, the name can still change: with
+a proxy, the check of the address dialled is the proxy's. A SOCKS proxy set for
+the JVM (`socksProxyHost`, `socksNonProxyHosts`) carries the connections that
+go direct, never the connection to an HTTP proxy. It is handed the address the
+lookup answered, judged unless the two settings exempt the host; a host they
+exempt that does not resolve on this server is handed by name, for a SOCKS 5
+proxy to resolve. An IP address literal is never handed over by name.
 
 Tuning properties (defaults in parentheses):
 
@@ -77,11 +100,13 @@ Tuning properties (defaults in parentheses):
   declared URL may reach, implicit default ports included. An unreadable entry
   is ignored, so a typo narrows what is allowed and never widens it.
 - `exo.agenda.caldav.server.allowedHosts` (empty) — comma-separated hosts
-  exempted from the private-address block. The narrow opt-out, for the
-  deployment whose CalDAV server genuinely is internal. Prefer it over the
-  switch below: it names the one server you mean.
+  exempted from the private-address block, and from the refusal of a numeric
+  host in another form than four decimal numbers from 0 to 255, without
+  leading zeros. The narrow opt-out, for the deployment whose CalDAV server
+  genuinely is internal. Prefer it over the switch below: it names the one
+  server you mean.
 - `exo.agenda.caldav.server.allowPrivateAddresses` (`false`) — whether ANY
-  loopback, link-local or private address may be declared. The blunt
+  address the check refuses may be declared and dialled. The blunt
   instrument; leave it false unless the internal server's address cannot be
   named ahead of time.
 

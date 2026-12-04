@@ -39,6 +39,8 @@ import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import jakarta.annotation.PreDestroy;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -47,6 +49,7 @@ import org.exoplatform.agenda.service.AgendaRemoteEventService;
 import org.exoplatform.agenda.service.AgendaUserSettingsService;
 import org.exoplatform.caldav.client.CalDavException;
 import org.exoplatform.caldav.client.CalDavProviderMissingException;
+import org.exoplatform.caldav.client.GuardedHttpClient;
 import org.exoplatform.caldav.model.CaldavManagedRefusal;
 import org.exoplatform.caldav.model.CaldavProbeResult;
 import org.exoplatform.caldav.model.CaldavRelayRequest;
@@ -263,18 +266,31 @@ public class CaldavRelayService {
   private CaldavManagedModeService  caldavManagedModeService;
 
   /**
-   * The JDK's own HTTP client, TLS trust from the platform truststore —
-   * exactly the transport email-connector's CardDAV client rides. Redirects
+   * The guarded HTTP client, TLS trust from the platform truststore: the
+   * address of every connection is judged when it is dialled, and an internal
+   * one is refused like an unreachable server. Redirects
    * are NEVER followed: a registered server must not be able to bounce the
    * platform's credentialed requests to another host, so a 3xx passes back
    * to the browser (rewritten) instead of being chased.
    */
-  private HttpClient                httpClient                   =
-                                               HttpClient.newBuilder()
-                                                         .connectTimeout(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
-                                                                                                        DEFAULT_CONNECT_TIMEOUT)))
-                                                         .followRedirects(HttpClient.Redirect.NEVER)
-                                                         .build();
+  private HttpClient                httpClient;
+
+  private boolean                   closed;
+
+  @Autowired
+  private CaldavServerUrlValidator  caldavServerUrlValidator;
+
+  /**
+   * Releases the connections and the threads of the transport.
+   */
+  @PreDestroy
+  public synchronized void close() {
+    closed = true;
+    if (httpClient != null) {
+      httpClient.close();
+      httpClient = null;
+    }
+  }
 
   /**
    * The size cap applied to request and response bodies alike, so the REST
@@ -724,6 +740,26 @@ public class CaldavRelayService {
   }
 
   /**
+   * The transport, built on first use from the address settings of the
+   * declaration check.
+   *
+   * @return the HTTP client every upstream request is sent on
+   * @throws IOException when the service is shut down, as an unreachable server fails
+   */
+  private synchronized HttpClient transport() throws IOException {
+    if (closed) {
+      throw new IOException("The relay is shut down");
+    }
+    if (httpClient == null) {
+      httpClient = GuardedHttpClient.fromConfiguration(Duration.ofSeconds(intProperty(CONNECT_TIMEOUT_PROPERTY,
+                                                                                      DEFAULT_CONNECT_TIMEOUT)),
+                                                       caldavServerUrlValidator.isAllowPrivateAddresses(),
+                                                       caldavServerUrlValidator.getAllowedHosts());
+    }
+    return httpClient;
+  }
+
+  /**
    * Whether agenda still lists this server's connector as enabled. The registry
    * sets that flag from the server's own {@code active} when it saves the server;
    * agenda's connector settings can change it afterwards on their own.
@@ -763,7 +799,7 @@ public class CaldavRelayService {
                                                                              DEFAULT_REQUEST_TIMEOUT)))
                                      .build();
     try {
-      HttpResponse<Void> response = httpClient.send(request, BodyHandlers.discarding());
+      HttpResponse<Void> response = transport().send(request, BodyHandlers.discarding());
       int status = response.statusCode();
       if (status == 401 || status == 403) {
         // The person retypes their password; nobody else has anything to do,
@@ -988,11 +1024,11 @@ public class CaldavRelayService {
                                         String username,
                                         java.util.function.Supplier<HttpRequest> retryOnFreshMaterial) {
     try {
-      HttpResponse<InputStream> response = httpClient.send(request, BodyHandlers.ofInputStream());
+      HttpResponse<InputStream> response = transport().send(request, BodyHandlers.ofInputStream());
       if (response.statusCode() == 401 && retryOnFreshMaterial != null) {
         response.body().close();
         LOG.debug("CalDAV server refused the provider's material for {}; retrying once with fresh material", request.uri());
-        response = httpClient.send(retryOnFreshMaterial.get(), BodyHandlers.ofInputStream());
+        response = transport().send(retryOnFreshMaterial.get(), BodyHandlers.ofInputStream());
       }
       byte[] body = readBounded(response.body());
       if (body == null) {

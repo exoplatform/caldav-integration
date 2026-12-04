@@ -47,6 +47,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 
 import org.exoplatform.caldav.service.CaldavServerService;
+import org.exoplatform.caldav.service.CaldavServerUrlValidator;
 import org.exoplatform.caldav.model.CaldavServer;
 import org.exoplatform.caldav.provider.CaldavCredentialsResolver;
 import org.exoplatform.services.connector.credentials.ConnectorCredentialsException;
@@ -136,7 +137,7 @@ public class HttpCalDavClientStalwartTest {
       // because produce() is checked, and a field initialiser cannot throw.
       throw new IllegalStateException(e);
     }
-    return new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials));
+    return new HttpCalDavClient(registry, new CaldavCredentialsResolver(credentials), new CaldavServerUrlValidator("https", "80,443", "", true));
   }
 
   /**
