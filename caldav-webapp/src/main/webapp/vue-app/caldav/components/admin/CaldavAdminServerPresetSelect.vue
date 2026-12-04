@@ -17,7 +17,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
 <template>
   <v-list-item class="pa-0 mb-5" dense>
     <v-list-item-content class="py-0">
-      <v-list-item-title class="my-0">
+      <v-list-item-title class="text-body font-weight-bold my-0">
         {{ $t('caldav.admin.servers.preset.label') }}
       </v-list-item-title>
       <v-select
@@ -33,7 +33,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
         dense
         hide-details
         @change="choose" />
-      <div class="text-caption text-sub-title mt-2">
+      <div class="text-subtitle mt-1">
         {{ summary }}
       </div>
       <!--
@@ -45,7 +45,7 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
       -->
       <div
         v-if="changesWhatIsWritten"
-        class="text-caption font-weight-bold mt-1">
+        class="text-subtitle font-weight-bold mt-1">
         <v-icon class="me-1" size="14">fas fa-pen</v-icon>
         {{ $t('caldav.admin.servers.preset.changesWhatIsWritten') }}
       </div>
