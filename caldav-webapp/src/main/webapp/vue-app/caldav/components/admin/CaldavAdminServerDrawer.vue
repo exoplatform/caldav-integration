@@ -51,8 +51,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           class="mb-7"
           @icon="server.icon = $event"
           @reset="resetImage" />
-        <v-label for="caldavServerName" class="text-body font-weight-bold">
-          {{ $t('caldav.admin.servers.name') }}
+        <v-label for="caldavServerName">
+          <span class="text-body font-weight-bold">{{ $t('caldav.admin.servers.name') }}</span>
         </v-label>
         <v-text-field
           id="caldavServerName"
@@ -275,8 +275,8 @@ along with this program. If not, see <http://www.gnu.org/licenses/>.
           <v-list-item-title class="pa-0 mt-7 mb-4 text-title">
             {{ $t('caldav.admin.servers.drawer.authentication') }}
           </v-list-item-title>
-          <v-label for="caldavServerAuthProvider" class="text-body font-weight-bold">
-            {{ $t('caldav.admin.servers.drawer.authProvider') }}
+          <v-label for="caldavServerAuthProvider">
+            <span class="text-body font-weight-bold">{{ $t('caldav.admin.servers.drawer.authProvider') }}</span>
           </v-label>
           <v-select
             id="caldavServerAuthProvider"
