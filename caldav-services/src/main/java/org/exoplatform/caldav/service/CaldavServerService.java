@@ -34,6 +34,7 @@ import java.util.stream.Collectors;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -709,7 +710,12 @@ public class CaldavServerService {
   }
 
   public List<CaldavServer> getServers() {
-    return caldavServerStorage.getServers().stream().map(caldavServerQuirkService::decorate).toList();
+    // Decorating changes the object it is given, and the storage's are those it keeps
+    return caldavServerStorage.getServers()
+                              .stream()
+                              .map(this::copyOf)
+                              .map(caldavServerQuirkService::decorate)
+                              .toList();
   }
 
   /**
@@ -1570,6 +1576,19 @@ public class CaldavServerService {
     if (StringUtils.isBlank(server.getServerUrl())) {
       throw new IllegalArgumentException(SERVER_URL_MANDATORY_MESSAGE);
     }
+  }
+
+  /**
+   * A copy of a registration, every property carried over. The values are
+   * shared: whoever changes the copy replaces one, never edits it in place.
+   *
+   * @param server registration to copy
+   * @return the copy
+   */
+  private CaldavServer copyOf(CaldavServer server) {
+    CaldavServer copy = new CaldavServer();
+    BeanUtils.copyProperties(server, copy);
+    return copy;
   }
 
   /**

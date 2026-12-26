@@ -159,7 +159,8 @@ readyPromise.then(() => {
 //
 // This is the ONE writer of the CalDAV descriptors agenda reads.
 readyPromise
-  .then(() => Promise.all([agendaCaldavService.getCaldavServers(),
+  // Nothing is asked where no connector is registered: a space's agenda
+  .then(() => connectorsBelongOnThisPage() && Promise.all([agendaCaldavService.getCaldavServers(),
     // Which connectors ask their user for anything. Fetched
     // beside the registry rather than per connector, and
     // failing to an empty map: a requirement nobody could
@@ -172,12 +173,13 @@ readyPromise
     // not managed: the server then refuses the changes it locks, and only the
     // hidden affordances are lost.
     agendaCaldavService.getManagedModeForMe().catch(() => null)]))
-  .then(([servers, requirements, unavailableProviders, managedForMe]) => {
+  .then(answers => {
     // Not on a space's agenda (EXO-90383): a connector is the viewer's own
     // account, and a space's agenda shows the space's calendars alone
-    if (!connectorsBelongOnThisPage()) {
+    if (!answers) {
       return null;
     }
+    const [servers, requirements, unavailableProviders, managedForMe] = answers;
     const activeServers = (servers || []).filter(server => server.active);
     if (!activeServers.length) {
       extensionRegistry.registerExtension('agenda', 'connectors', createLegacyCaldavConnector(managedForMe));
