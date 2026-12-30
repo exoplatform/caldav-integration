@@ -38,6 +38,8 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.mockito.ArgumentCaptor;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.data.domain.Sort;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.exoplatform.caldav.dao.CaldavServerDAO;
@@ -94,6 +97,9 @@ public class CaldavServerStorageTest {
 
   @Mock
   private FileService         fileService;
+
+  @Spy
+  private CacheManager        cacheManager = new ConcurrentMapCacheManager(CaldavServerStorage.CACHE_NAME);
 
   @InjectMocks
   private CaldavServerStorage caldavServerStorage;

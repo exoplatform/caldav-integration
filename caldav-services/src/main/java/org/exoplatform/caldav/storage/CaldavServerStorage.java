@@ -28,9 +28,14 @@ import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.exoplatform.caldav.dao.CaldavServerDAO;
 import org.exoplatform.caldav.entity.CaldavServerEntity;
@@ -61,6 +66,17 @@ import lombok.SneakyThrows;
  * provider-name derivation is mechanical (the seed name is given by the
  * service, every other row derives its name from its own id) and the choices
  * — who may write, when to seed — belong to the service.
+ *
+ * <p>
+ * <b>The list of the registrations is kept.</b> Every page that shows a calendar
+ * asks for it several times and the rows seldom change, so {@link #getServers()}
+ * answers from a cache of one entry, under a single-flight load
+ * ({@link Cacheable#sync()}), for {@code meeds.cache.caldav.servers.ttl} seconds
+ * at most. Every write of a row through this class drops the entry; a write made
+ * any other way is not seen before the entry expires. In a cluster a node keeps
+ * what it loaded and a drop reaches every node: the cache is invalidated, its
+ * values never travel. That life also bounds what a node keeps when it was
+ * reading the rows at the moment another one changed them.
  */
 @Component
 public class CaldavServerStorage {
@@ -76,6 +92,12 @@ public class CaldavServerStorage {
    */
   public static final Long   DEFAULT_LAST_MODIFIED = System.currentTimeMillis();
 
+  /** The cache of the list, and the {@code meeds.cache.<name>.*} tuning prefix. */
+  public static final String CACHE_NAME            = "caldav.servers";
+
+  /** The key of the cache's one entry: the whole list. */
+  private static final String ALL_SERVERS          = "all";
+
   @Autowired
   private CaldavServerDAO    caldavServerDAO;
 
@@ -85,12 +107,20 @@ public class CaldavServerStorage {
   @Autowired
   private FileService        fileService;
 
+  @Autowired
+  private CacheManager       cacheManager;
+
   /**
    * Reads every registration, seed first (it holds the lowest id by
-   * construction).
+   * construction), from the cache when it holds the list.
    *
-   * @return all registrations, ordered by id
+   * <p>
+   * The list and its objects are those the cache holds, shared by every caller:
+   * a caller that changes a registration changes a copy of it.
+   *
+   * @return all registrations, ordered by id, in a list that cannot be modified
    */
+  @Cacheable(cacheNames = CACHE_NAME, key = "'" + ALL_SERVERS + "'", sync = true)
   public List<CaldavServer> getServers() {
     return caldavServerDAO.findAll(Sort.by("id")).stream().map(this::fromEntity).toList();
   }
@@ -148,6 +178,7 @@ public class CaldavServerStorage {
     entity = caldavServerDAO.save(entity);
     entity.setProviderName(providerNamePrefix + "." + entity.getId());
     entity = caldavServerDAO.save(entity);
+    forgetServers();
     return fromEntity(entity);
   }
 
@@ -165,7 +196,9 @@ public class CaldavServerStorage {
     CaldavServerEntity entity = toEntity(server);
     entity.setId(null);
     entity.setProviderName(providerName);
-    return fromEntity(caldavServerDAO.save(entity));
+    entity = caldavServerDAO.save(entity);
+    forgetServers();
+    return fromEntity(entity);
   }
 
   /**
@@ -235,7 +268,9 @@ public class CaldavServerStorage {
       if (StringUtils.isNotBlank(server.getImageUploadId())) {
         entity.setImageFileId(saveImageFileItem(oldImageFileId, server.getImageUploadId()));
       }
-      return fromEntity(caldavServerDAO.save(entity));
+      CaldavServerEntity saved = caldavServerDAO.save(entity);
+      forgetServers();
+      return fromEntity(saved);
     }).orElse(null);
   }
 
@@ -253,8 +288,28 @@ public class CaldavServerStorage {
         fileService.deleteFile(entity.getImageFileId());
       }
       caldavServerDAO.delete(entity);
+      forgetServers();
       return true;
     }).orElse(false);
+  }
+
+  /**
+   * Drops the kept list after a row was written: at once, so that the writing
+   * transaction reads its own write, and again once that transaction has
+   * completed, since a read made before the commit still sees the former rows
+   * and would keep them.
+   */
+  private void forgetServers() {
+    Cache cache = cacheManager.getCache(CACHE_NAME);
+    cache.evict(ALL_SERVERS);
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+        @Override
+        public void afterCompletion(int status) {
+          cache.evict(ALL_SERVERS);
+        }
+      });
+    }
   }
 
   /**
@@ -424,6 +479,7 @@ public class CaldavServerStorage {
       }
       entity.setForeignWriters(summary);
       caldavServerDAO.save(entity);
+      forgetServers();
     });
   }
 
@@ -612,6 +668,7 @@ public class CaldavServerStorage {
       }
       entity.setObservedQuirks(summary);
       caldavServerDAO.save(entity);
+      forgetServers();
     });
   }
 
